@@ -20,7 +20,9 @@ yarn-error.log*
 # Env files (never commit real secrets!)
 .env
 .env*.local
+.env.production
 !.env.example
+Caddyfile
 
 # TypeScript
 *.tsbuildinfo

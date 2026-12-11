@@ -1,0 +1,7 @@
+# Copie este arquivo para `Caddyfile` no servidor de produção e ajuste o domínio.
+# O Caddy gera e renova automaticamente o certificado HTTPS (Let's Encrypt).
+
+carreiras.dmmsaude.com {
+    encode gzip zstd
+    reverse_proxy web:3000
+}

@@ -1,0 +1,54 @@
+# Stack de Produção (Servidor próprio / VPS Linux da empresa)
+# Sobe o Next.js + Proxy Reverso Caddy com HTTPS automático (Let's Encrypt).
+# Uso:
+#   1. Copie .env.example para .env.production e preencha os valores reais
+#   2. Copie Caddyfile.example para Caddyfile e informe o domínio (ex.: carreiras.dmmsaude.com)
+#   3. Execute: docker compose -f docker-compose.prod.yml --env-file .env.production up --build -d
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
+        NEXT_PUBLIC_ENABLE_DEV_LOGIN: "false"
+        NEXT_PUBLIC_REQUIRE_CANDIDATE_LOGIN: ${NEXT_PUBLIC_REQUIRE_CANDIDATE_LOGIN:-false}
+        NEXT_PUBLIC_COMPANY_NAME: ${NEXT_PUBLIC_COMPANY_NAME:-Med Mais Saúde}
+        NEXT_PUBLIC_COMPANY_LEGAL_NAME: ${NEXT_PUBLIC_COMPANY_LEGAL_NAME:-Med Mais Saúde Ltda}
+        NEXT_PUBLIC_COMPANY_EYEBROW: ${NEXT_PUBLIC_COMPANY_EYEBROW:-DISTRIBUIDORA MAIS SAÚDE}
+        NEXT_PUBLIC_COMPANY_GROUP: ${NEXT_PUBLIC_COMPANY_GROUP:-Grupo Mais}
+        NEXT_PUBLIC_COMPANY_CNPJ: ${NEXT_PUBLIC_COMPANY_CNPJ:-29.011.429/0001-66}
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_ENABLE_DEV_LOGIN: "false"
+    restart: unless-stopped
+    networks:
+      - ats_net
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      - ats_net
+
+networks:
+  ats_net:
+
+volumes:
+  caddy_data:
+  caddy_config:
