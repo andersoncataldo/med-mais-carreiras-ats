@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { z } from "zod";
-import { createAdminClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { brand } from "@/lib/brand";
 
 const applicationSchema = z.object({
   job_id: z.string().uuid("Vaga inválida."),
@@ -55,6 +56,21 @@ export async function POST(request: Request) {
   }
 
   try {
+    const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+
+    if (brand.requireCandidateLogin && !authUser) {
+      return NextResponse.json(
+        {
+          error:
+            "Faça login ou crie sua conta de candidato antes de enviar sua inscrição.",
+        },
+        { status: 401 }
+      );
+    }
+
     const formData = await request.formData();
 
     const rawAnswers = formData.get("answers");
@@ -189,11 +205,24 @@ export async function POST(request: Request) {
       resumeFilename = resumeFile.name;
     }
 
-    // 3. Upsert do candidato por e-mail
+    // 3. Upsert do candidato por e-mail (vinculando auth_user_id se logado e reaproveitando currículo salvo)
     const retentionUntil = new Date();
     retentionUntil.setMonth(retentionUntil.getMonth() + 12);
 
+    const { data: existingCand } = await admin
+      .from("candidates")
+      .select("id, auth_user_id, resume_path, resume_filename")
+      .ilike("email", normalizedEmail)
+      .maybeSingle();
+
+    const effectiveResumePath = resumePath || existingCand?.resume_path || null;
+    const effectiveResumeFilename =
+      resumeFilename || existingCand?.resume_filename || null;
+
     const candidatePayload = {
+      ...(authUser && (!existingCand || !existingCand.auth_user_id)
+        ? { auth_user_id: authUser.id }
+        : {}),
       full_name: data.full_name,
       email: normalizedEmail,
       phone: data.phone.replace(/\D/g, ""),
@@ -251,8 +280,8 @@ export async function POST(request: Request) {
         candidate_id: candidate.id,
         stage: "inscrito",
         answers: data.answers,
-        resume_path: resumePath,
-        resume_filename: resumeFilename,
+        resume_path: effectiveResumePath,
+        resume_filename: effectiveResumeFilename,
         source: utmSource,
         utm_source: utmSource,
         screening_score: screeningScore,

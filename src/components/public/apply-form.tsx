@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -8,9 +8,11 @@ import {
   Copy,
   FileText,
   Loader2,
+  Lock,
   Send,
   ShieldCheck,
   UploadCloud,
+  UserCheck,
 } from "lucide-react";
 import type { JobQuestion } from "@/lib/types";
 import { brand } from "@/lib/brand";
@@ -39,11 +41,44 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
   const [lgpdAccepted, setLgpdAccepted] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [savedResumeName, setSavedResumeName] = useState<string | null>(null);
+  const [signedInUser, setSignedInUser] = useState<{
+    email: string;
+    full_name: string;
+  } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [protocol, setProtocol] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Pré-preenche dados e currículo se o candidato já estiver logado
+  useEffect(() => {
+    fetch("/api/candidate/profile")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.authenticated && data.user) {
+          setSignedInUser(data.user);
+          if (data.candidate) {
+            setFullName(data.candidate.full_name || data.user.full_name || "");
+            setEmail(data.candidate.email || data.user.email || "");
+            setPhone(data.candidate.phone || "");
+            setCity(data.candidate.city || "Goiânia");
+            setState(data.candidate.state || "GO");
+            setLinkedinUrl(data.candidate.linkedin_url || "");
+            setSummary(data.candidate.professional_summary || "");
+            setIsPcd(Boolean(data.candidate.is_pcd));
+            setSavedResumeName(data.candidate.resume_filename || null);
+          } else {
+            setFullName(data.user.full_name || "");
+            setEmail(data.user.email || "");
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => setAuthChecked(true));
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -162,10 +197,43 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
     );
   }
 
+  if (brand.requireCandidateLogin && authChecked && !signedInUser) {
+    const nextPath =
+      typeof window !== "undefined" ? window.location.pathname : "/";
+    return (
+      <div className="card-enterprise p-6 text-center space-y-3">
+        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-[#eef2ff] text-[#2f3e68]">
+          <Lock className="h-5 w-5" />
+        </div>
+        <h2 className="text-base font-semibold text-[#0f172a]">
+          Entre ou crie sua conta para se candidatar
+        </h2>
+        <p className="text-xs text-[#64748b]">
+          Com sua conta você salva o currículo uma única vez e acompanha todas
+          as etapas em um só lugar.
+        </p>
+        <div className="flex flex-col gap-2 pt-2">
+          <Link
+            href={`/candidato/entrar?redirect=${encodeURIComponent(nextPath)}`}
+            className="btn-primary w-full"
+          >
+            Entrar na Área do Candidato
+          </Link>
+          <Link
+            href={`/candidato/entrar?modo=cadastro&redirect=${encodeURIComponent(nextPath)}`}
+            className="btn-secondary w-full"
+          >
+            Criar conta gratuita
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="card-enterprise p-5 sm:p-6">
       <div className="border-b border-[#f1f5f9] pb-4">
-        <p className="enterprise-eyebrow">Candidatura Rápida</p>
+        <p className="enterprise-eyebrow">Candidatura</p>
         <h2 className="mt-1 text-lg font-semibold text-[#0f172a]">
           Inscreva-se nesta vaga
         </h2>
@@ -173,6 +241,18 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
           Preencha seus dados essenciais abaixo. Leva menos de 2 minutos.
         </p>
       </div>
+
+      {signedInUser && (
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-md border border-[#a7f3d0] bg-[#ecfdf5] px-3 py-2 text-xs text-[#065f46]">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <UserCheck className="h-3.5 w-3.5" />
+            Dados preenchidos da sua conta
+          </span>
+          <Link href="/candidato" className="font-bold underline">
+            Meu perfil
+          </Link>
+        </div>
+      )}
 
       {error && (
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-[#e11d48]/30 bg-[#fff1f2] p-3 text-xs font-medium text-[#be123c]">
@@ -290,6 +370,16 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
                 <span className="max-w-[220px] truncate">{resumeFile.name}</span>
                 <span className="text-[#64748b]">
                   ({(resumeFile.size / 1024 / 1024).toFixed(2)} MB)
+                </span>
+              </div>
+            ) : savedResumeName ? (
+              <div className="flex flex-col items-center gap-1 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#047857]">
+                  <FileText className="h-4 w-4" />
+                  Usando currículo salvo: {savedResumeName}
+                </span>
+                <span className="text-[11px] text-[#64748b]">
+                  Clique se quiser enviar outro PDF para esta vaga
                 </span>
               </div>
             ) : (
