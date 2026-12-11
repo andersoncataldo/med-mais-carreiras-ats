@@ -27,14 +27,17 @@ const DEV_ACCOUNTS = {
 export async function POST(request: Request) {
   if (!brand.enableDevLogin) {
     return NextResponse.json(
-      { error: "Acesso rÃ¡pido de desenvolvimento desabilitado." },
+      { error: "Acesso rápido de desenvolvimento desabilitado." },
       { status: 403 }
     );
   }
 
   if (DEV_PASSWORD.length < 8) {
     return NextResponse.json(
-      { error: "Defina DEV_LOGIN_PASSWORD (m\u00edn. 8 caracteres) no .env.local para usar o acesso r\u00e1pido." },
+      {
+        error:
+          "Defina DEV_LOGIN_PASSWORD (mín. 8 caracteres) no .env.local para usar o acesso rápido.",
+      },
       { status: 500 }
     );
   }
@@ -43,13 +46,12 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = quickLoginSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Perfil invÃ¡lido." }, { status: 400 });
+      return NextResponse.json({ error: "Perfil inválido." }, { status: 400 });
     }
 
     const account = DEV_ACCOUNTS[parsed.data.role];
     const admin = createAdminClient();
 
-    // Garante que o usuÃ¡rio real existe no Supabase Auth com app_metadata.role
     const { data: usersList } = await admin.auth.admin.listUsers({
       page: 1,
       perPage: 100,
@@ -68,11 +70,11 @@ export async function POST(request: Request) {
           user_metadata: { full_name: account.fullName },
         });
       if (createError || !created.user) {
-        console.error("Erro criando usuÃ¡rio dev:", createError);
+        console.error("Erro criando usuário dev:", createError);
         return NextResponse.json(
           {
             error:
-              "NÃ£o foi possÃ­vel inicializar o usuÃ¡rio de teste no Supabase local. Verifique se o Docker/Supabase estÃ¡ rodando (`npm run db:start`).",
+              "Não foi possível inicializar o usuário de teste no Supabase local. Verifique se o Docker/Supabase está rodando.",
           },
           { status: 500 }
         );
@@ -98,7 +100,6 @@ export async function POST(request: Request) {
       { onConflict: "id" }
     );
 
-    // Autentica de verdade via SSR client para gravar cookies de sessÃ£o
     const supabase = await createClient();
     const { error: signInError } = await supabase.auth.signInWithPassword({
       email: account.email,
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
     if (signInError) {
       console.error("Erro signIn dev:", signInError);
       return NextResponse.json(
-        { error: "Falha ao criar sessÃ£o de teste." },
+        { error: "Falha ao criar sessão de teste." },
         { status: 500 }
       );
     }
@@ -123,10 +124,9 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          "Erro ao conectar ao Supabase local. Verifique se o Docker Desktop estÃ¡ aberto e rode `npm run db:start`.",
+          "Erro ao conectar ao Supabase local. Verifique se o Docker Desktop está aberto e rode `npm run db:start`.",
       },
       { status: 500 }
     );
   }
 }
-

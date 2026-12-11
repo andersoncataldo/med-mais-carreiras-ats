@@ -16,18 +16,16 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { brand } from "@/lib/brand";
+import { sanitizeRedirectPath, UF_OPTIONS } from "@/lib/constants";
 import { LogoBadge } from "@/components/logo-badge";
-
-const UF_OPTIONS = [
-  "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS",
-  "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC",
-  "SP", "SE", "TO",
-];
 
 function CandidateAuthContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/candidato";
+  const redirectTo = sanitizeRedirectPath(
+    searchParams.get("redirect"),
+    "/candidato"
+  );
 
   const [mode, setMode] = useState<"login" | "register">(
     searchParams.get("modo") === "cadastro" ? "register" : "login"
@@ -41,6 +39,7 @@ function CandidateAuthContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
@@ -87,6 +86,11 @@ function CandidateAuthContent() {
         setError(data.error || "Não foi possível criar sua conta.");
         return;
       }
+      if (data.requiresConfirmation) {
+        setInfoMessage(data.message);
+        setMode("login");
+        return;
+      }
       router.push(redirectTo);
       router.refresh();
     } catch {
@@ -114,9 +118,14 @@ function CandidateAuthContent() {
         </div>
 
         {/* Abas Entrar / Criar conta */}
-        <div className="ds-abas mt-5 !mb-5 grid grid-cols-2">
+        <div
+          className="ds-abas mt-5 !mb-5 grid grid-cols-2"
+          role="tablist"
+          aria-label="Modo de acesso"
+        >
           <button
             type="button"
+            role="tab"
             aria-selected={mode === "login"}
             onClick={() => {
               setMode("login");
@@ -128,6 +137,7 @@ function CandidateAuthContent() {
           </button>
           <button
             type="button"
+            role="tab"
             aria-selected={mode === "register"}
             onClick={() => {
               setMode("register");
@@ -138,6 +148,12 @@ function CandidateAuthContent() {
             Criar conta
           </button>
         </div>
+
+        {infoMessage && (
+          <div className="mb-4 rounded-md border border-[#bae6fd] bg-[#f0f9ff] p-3 text-xs font-medium text-[#0369a1]">
+            {infoMessage}
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 flex items-start gap-2 rounded-md border border-[#fecdd3] bg-[#fff1f2] p-3 text-xs font-medium text-[#be123c]">
@@ -183,6 +199,7 @@ function CandidateAuthContent() {
                 />
                 <button
                   type="button"
+                  aria-label="Mostrar ou ocultar senha"
                   onClick={() => setShowPassword((prev) => !prev)}
                   className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-[#94a3b8] hover:text-[#475569] cursor-pointer"
                 >

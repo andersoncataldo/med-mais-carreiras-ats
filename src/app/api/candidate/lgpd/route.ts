@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const ip = getClientIp(request);
+  if (!checkRateLimit(`cand-lgpd-get:${ip}`, 10, 60_000).allowed) {
+    return NextResponse.json({ error: "Muitas solicitações." }, { status: 429 });
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -24,7 +30,7 @@ export async function GET() {
       )
     `
     )
-    .ilike("email", user.email.toLowerCase())
+    .eq("auth_user_id", user.id)
     .maybeSingle();
 
   return NextResponse.json({
@@ -33,7 +39,12 @@ export async function GET() {
   });
 }
 
-export async function POST() {
+export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  if (!checkRateLimit(`cand-lgpd-post:${ip}`, 5, 60_000).allowed) {
+    return NextResponse.json({ error: "Muitas solicitações." }, { status: 429 });
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -43,11 +54,32 @@ export async function POST() {
     return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   }
 
+  const email = user.email.toLowerCase();
   const admin = createAdminClient();
+
+  const { data: existingPending } = await admin
+    .from("lgpd_requests")
+    .select("id")
+    .eq("candidate_email", email)
+    .eq("request_type", "deletion")
+    .eq("status", "pending")
+    .maybeSingle();
+
+  if (existingPending) {
+    return NextResponse.json(
+      {
+        message:
+          "Você já possui uma solicitação de exclusão em andamento junto à nossa equipe de privacidade.",
+      },
+      { status: 200 }
+    );
+  }
+
   const { error } = await admin.from("lgpd_requests").insert({
-    candidate_email: user.email.toLowerCase(),
+    candidate_email: email,
     request_type: "deletion",
-    notes: "Solicitação direta realizada pelo titular autenticado na Área do Candidato.",
+    notes:
+      "Solicitação direta realizada pelo titular autenticado na Área do Candidato.",
   });
 
   if (error) {

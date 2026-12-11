@@ -4,15 +4,18 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit";
 
 /**
- * GET /api/admin/lgpd/[id] — Exporta dossiê JSON do titular conforme Art. 18 da LGPD.
+ * GET /api/admin/lgpd/[id] — Exporta dossiê JSON do titular conforme Art. 18 da LGPD (Admin-only).
  */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const staff = await getCurrentStaff();
-  if (!staff) {
-    return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+  if (!staff || staff.role !== "admin") {
+    return NextResponse.json(
+      { error: "Apenas administradores podem exportar dossiês LGPD." },
+      { status: 403 }
+    );
   }
 
   const { id } = await params;
@@ -43,7 +46,7 @@ export async function GET(
       )
     `
     )
-    .ilike("email", reqRow.candidate_email)
+    .eq("email", reqRow.candidate_email.toLowerCase())
     .maybeSingle();
 
   await logAudit({
@@ -62,7 +65,8 @@ export async function GET(
 }
 
 /**
- * POST /api/admin/lgpd/[id] — Executa anonimização/exclusão ou conclui solicitação LGPD.
+ * POST /api/admin/lgpd/[id] — Executa anonimização completa (incluindo is_pcd,
+ * Storage PDF, conta Auth vinculada e notas do titular) ou conclui solicitação LGPD.
  */
 export async function POST(
   request: Request,
@@ -95,31 +99,41 @@ export async function POST(
   }
 
   if (action === "anonymize") {
+    const email = reqRow.candidate_email.toLowerCase();
     const { data: candidate } = await admin
       .from("candidates")
-      .select("id, resume_path, applications(id, resume_path)")
-      .ilike("email", reqRow.candidate_email)
+      .select("id, auth_user_id, resume_path, applications(id, resume_path)")
+      .eq("email", email)
       .maybeSingle();
 
     if (candidate) {
-      // Remove arquivos PDF do bucket privado `resumes`
+      const appRows =
+        (candidate.applications as { id: string; resume_path: string | null }[]) ||
+        [];
+      const appIds = appRows.map((a) => a.id);
+
+      // 1. Remove arquivos PDF do bucket privado `resumes`
       const pathsToRemove = new Set<string>();
       if (candidate.resume_path) pathsToRemove.add(candidate.resume_path);
-      for (const app of (candidate.applications as { resume_path: string | null }[]) || []) {
+      for (const app of appRows) {
         if (app.resume_path) pathsToRemove.add(app.resume_path);
       }
       if (pathsToRemove.size > 0) {
         await admin.storage.from("resumes").remove(Array.from(pathsToRemove));
       }
 
-      // Anonimiza PII preservando métricas agregadas do funil
+      // 2. Anonimiza TODOS os campos PII e dados sensíveis (Art. 11: is_pcd!)
       const anonToken = candidate.id.slice(0, 8);
       await admin
         .from("candidates")
         .update({
+          auth_user_id: null,
           full_name: `Titular Anonimizado (${anonToken})`,
           email: `anonimizado-${anonToken}@lgpd.local`,
           phone: "00000000000",
+          city: "Anonimizado",
+          state: "NA",
+          is_pcd: false,
           linkedin_url: null,
           portfolio_url: null,
           professional_summary: null,
@@ -130,8 +144,31 @@ export async function POST(
 
       await admin
         .from("applications")
-        .update({ resume_path: null, resume_filename: null, answers: {} })
+        .update({
+          resume_path: null,
+          resume_filename: null,
+          answers: {},
+          candidate_feedback: null,
+        })
         .eq("candidate_id", candidate.id);
+
+      if (appIds.length > 0) {
+        await admin
+          .from("job_offers")
+          .update({ candidate_response_notes: null })
+          .in("application_id", appIds);
+      }
+
+      // 3. Remove conta de autenticação do candidato (caso exista e não seja staff)
+      if (candidate.auth_user_id) {
+        const { data: authUser } = await admin.auth.admin.getUserById(
+          candidate.auth_user_id
+        );
+        const role = authUser?.user?.app_metadata?.role;
+        if (role !== "admin" && role !== "recruiter") {
+          await admin.auth.admin.deleteUser(candidate.auth_user_id);
+        }
+      }
     }
   }
 

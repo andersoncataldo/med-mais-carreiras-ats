@@ -17,8 +17,10 @@ const offerSchema = z.object({
     "jovem_aprendiz",
     "temporario",
   ]),
-  work_schedule: z.string().trim().min(3, "Informe a jornada/horário."),
-  start_date: z.string().min(8, "Informe a data prevista de início."),
+  work_schedule: z.string().trim().min(3, "Informe a jornada/horário.").max(200),
+  start_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data prevista de início (AAAA-MM-DD)."),
   benefits_summary: z.string().trim().min(3, "Informe os benefícios."),
   welcome_message: z.string().trim().max(2000).optional(),
   send_email: z.boolean().default(true),
@@ -73,6 +75,8 @@ export async function POST(
 
     const token =
       existingOffer?.token || crypto.randomBytes(16).toString("hex");
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
 
     const { data: offer, error: offerError } = await supabase
       .from("job_offers")
@@ -87,6 +91,9 @@ export async function POST(
           start_date: parsed.data.start_date,
           benefits_summary: parsed.data.benefits_summary,
           welcome_message: parsed.data.welcome_message || null,
+          expires_at: expiresAt.toISOString(),
+          responded_at: null,
+          candidate_response_notes: null,
           status: "sent",
         },
         { onConflict: "application_id" }

@@ -72,16 +72,19 @@ export async function POST(
       details: { to: cand.email, subject: parsed.data.subject },
     });
 
+    const isDev = process.env.NODE_ENV !== "production";
     return NextResponse.json({
       ok: true,
-      message: `E-mail enviado para ${cand.email}! (Em dev local, visualize em http://127.0.0.1:54324)`,
+      message: isDev
+        ? `E-mail enviado para ${cand.email}.`
+        : `E-mail enviado para ${cand.email}.`,
     });
   } catch (err) {
     console.error("Erro enviando e-mail SMTP:", err);
     return NextResponse.json(
       {
         error:
-          "Não foi possível enviar pelo servidor SMTP configurado. Verifique se o Supabase/Mailpit local está ativo ou ajuste SMTP_HOST no .env.local.",
+          "Não foi possível enviar o e-mail pelo servidor SMTP configurado.",
       },
       { status: 500 }
     );

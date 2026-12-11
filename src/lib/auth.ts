@@ -1,8 +1,9 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { StaffProfile, StaffRole } from "@/lib/types";
 
-export async function getCurrentStaff(): Promise<StaffProfile | null> {
+export const getCurrentStaff = cache(async (): Promise<StaffProfile | null> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -37,7 +38,7 @@ export async function getCurrentStaff(): Promise<StaffProfile | null> {
       is_active: true,
     }
   );
-}
+});
 
 export async function requireStaff(): Promise<StaffProfile> {
   const staff = await getCurrentStaff();

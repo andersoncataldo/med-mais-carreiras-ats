@@ -5,6 +5,41 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function unwrapOne<T>(value: T | T[] | null | undefined): T | null {
+  if (value === null || value === undefined) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+export function isSafeHttpUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Neutraliza CSV Formula Injection (CWE-1236) para exportações abertas no Excel.
+ */
+export function csvSafeCell(val: unknown): string {
+  let s = String(val ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 export function formatCurrencyBRL(value: number | null | undefined): string {
   if (value === null || value === undefined) return "";
   return new Intl.NumberFormat("pt-BR", {
@@ -45,7 +80,9 @@ export function slugify(text: string): string {
 
 export function buildWhatsAppUrl(phone: string, message: string): string {
   const digits = phone.replace(/\D/g, "");
-  const normalized = digits.startsWith("55") ? digits : `55${digits}`;
+  // Evita confundir DDD 55 (ex.: 55999998888 com 11 dígitos) com código do país +55
+  const normalized =
+    digits.length > 11 && digits.startsWith("55") ? digits : `55${digits}`;
   return `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
 }
 

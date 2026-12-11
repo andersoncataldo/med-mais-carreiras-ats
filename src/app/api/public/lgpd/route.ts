@@ -1,14 +1,23 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const lgpdSchema = z.object({
-  candidate_email: z.string().trim().email("Informe um e-mail válido."),
+  candidate_email: z.string().trim().email("Informe um e-mail válido.").max(180),
   request_type: z.enum(["export", "deletion"]),
   notes: z.string().trim().max(1000).optional(),
 });
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  if (!checkRateLimit(`public-lgpd:${ip}`, 8, 60_000).allowed) {
+    return NextResponse.json(
+      { error: "Muitas solicitações em sequência. Aguarde um minuto." },
+      { status: 429 }
+    );
+  }
+
   try {
     const body = await request.json();
     const parsed = lgpdSchema.safeParse(body);
@@ -20,9 +29,29 @@ export async function POST(request: Request) {
       );
     }
 
+    const email = parsed.data.candidate_email.toLowerCase();
     const admin = createAdminClient();
+
+    const { data: existingPending } = await admin
+      .from("lgpd_requests")
+      .select("id")
+      .eq("candidate_email", email)
+      .eq("request_type", parsed.data.request_type)
+      .eq("status", "pending")
+      .maybeSingle();
+
+    if (existingPending) {
+      return NextResponse.json(
+        {
+          message:
+            "Já existe uma solicitação pendente com este e-mail. Nossa equipe responderá dentro do prazo legal da LGPD.",
+        },
+        { status: 200 }
+      );
+    }
+
     const { error } = await admin.from("lgpd_requests").insert({
-      candidate_email: parsed.data.candidate_email.toLowerCase(),
+      candidate_email: email,
       request_type: parsed.data.request_type,
       notes: parsed.data.notes || null,
     });

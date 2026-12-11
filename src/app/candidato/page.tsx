@@ -7,6 +7,7 @@ import {
   type CandidateApplicationSummary,
 } from "@/components/candidate/candidate-portal-client";
 import type { Candidate } from "@/lib/types";
+import { unwrapOne } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,12 @@ export default async function CandidatePortalPage() {
     redirect("/candidato/entrar");
   }
 
+  // Isola contas internas de RH da Área do Candidato
+  const appRole = user.app_metadata?.role;
+  if (appRole === "admin" || appRole === "recruiter") {
+    redirect("/admin");
+  }
+
   const admin = createAdminClient();
   const email = user.email.toLowerCase();
 
@@ -29,23 +36,24 @@ export default async function CandidatePortalPage() {
     .eq("auth_user_id", user.id)
     .maybeSingle();
 
-  if (!candidate) {
+  // Só vincula cadastro prévio se e-mail estiver confirmado E sem outro proprietário!
+  if (!candidate && user.email_confirmed_at) {
     const { data: byEmail } = await admin
       .from("candidates")
       .select("*")
-      .ilike("email", email)
+      .eq("email", email)
+      .is("auth_user_id", null)
       .maybeSingle();
 
-    if (byEmail && !byEmail.auth_user_id) {
+    if (byEmail) {
       const { data: linked } = await admin
         .from("candidates")
         .update({ auth_user_id: user.id })
         .eq("id", byEmail.id)
+        .is("auth_user_id", null)
         .select("*")
-        .single();
-      candidate = linked || byEmail;
-    } else {
-      candidate = byEmail;
+        .maybeSingle();
+      candidate = linked;
     }
   }
 
@@ -61,16 +69,13 @@ export default async function CandidatePortalPage() {
       `
       )
       .eq("candidate_id", candidate.id)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .limit(50);
 
     applications = (apps || []).map((row) => {
-      const j = Array.isArray(row.job) ? row.job[0] || null : row.job;
-      const dept = j?.department
-        ? Array.isArray(j.department)
-          ? j.department[0] || null
-          : j.department
-        : null;
-      const off = Array.isArray(row.offer) ? row.offer[0] || null : row.offer;
+      const j = unwrapOne(row.job);
+      const dept = j ? unwrapOne(j.department) : null;
+      const off = unwrapOne(row.offer);
 
       return {
         id: row.id,

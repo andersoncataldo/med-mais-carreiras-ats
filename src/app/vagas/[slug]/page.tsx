@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -27,7 +28,7 @@ import { formatCurrencyBRL, formatDateBR } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-async function getPublishedJob(slug: string): Promise<Job | null> {
+const getPublishedJob = cache(async (slug: string): Promise<Job | null> => {
   const supabase = await createClient();
   const { data } = await supabase
     .from("jobs")
@@ -52,7 +53,7 @@ async function getPublishedJob(slug: string): Promise<Job | null> {
     ...(data as Job),
     questions: sortedQuestions,
   };
-}
+});
 
 export async function generateMetadata({
   params,
@@ -124,6 +125,7 @@ export default async function JobDetailPage({
     title: job.title,
     description: `${job.summary}\n\n${job.description}\n\nRequisitos:\n${job.requirements}`,
     datePosted: job.published_at || job.created_at,
+    ...(job.closes_at ? { validThrough: job.closes_at } : {}),
     employmentType:
       job.employment_type === "clt"
         ? "FULL_TIME"
@@ -135,7 +137,15 @@ export default async function JobDetailPage({
       name: brand.legalName,
       sameAs: brand.appUrl,
     },
-    jobLocationType: job.work_model === "remoto" ? "TELECOMMUTE" : undefined,
+    ...(job.work_model === "remoto"
+      ? {
+          jobLocationType: "TELECOMMUTE",
+          applicantLocationRequirements: {
+            "@type": "Country",
+            name: "BR",
+          },
+        }
+      : {}),
     jobLocation: {
       "@type": "Place",
       address: {
@@ -168,7 +178,9 @@ export default async function JobDetailPage({
     <div className="flex min-h-screen flex-col bg-[#f8fafc]">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jobPostingJsonLd) }}
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(jobPostingJsonLd).replace(/</g, "\\u003c"),
+        }}
       />
       <BrandHeader />
 

@@ -2,38 +2,50 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { logAudit } from "@/lib/audit";
 
 const questionSchema = z.object({
-  question_text: z.string().trim().min(3),
+  question_text: z.string().trim().min(3).max(400),
   question_type: z.enum(["text", "yes_no", "select"]).default("text"),
-  options: z.array(z.string()).nullable().optional(),
+  options: z.array(z.string().trim().min(1)).nullable().optional(),
   is_required: z.boolean().default(true),
   is_knockout: z.boolean().default(false),
   expected_answer: z.string().nullable().optional(),
 });
 
-const patchJobSchema = z.object({
-  title: z.string().trim().min(3).optional(),
-  department_id: z.string().uuid().optional(),
-  location_city: z.string().trim().min(2).optional(),
-  location_state: z.string().trim().length(2).optional(),
-  work_model: z.enum(["presencial", "hibrido", "remoto"]).optional(),
-  employment_type: z
-    .enum(["clt", "pj", "rca", "estagio", "jovem_aprendiz", "temporario"])
-    .optional(),
-  vacancies_count: z.coerce.number().int().min(1).optional(),
-  salary_min: z.coerce.number().nullable().optional(),
-  salary_max: z.coerce.number().nullable().optional(),
-  show_salary: z.boolean().optional(),
-  is_pcd_affirmative: z.boolean().optional(),
-  summary: z.string().trim().min(10).optional(),
-  description: z.string().trim().min(15).optional(),
-  requirements: z.string().trim().min(10).optional(),
-  differentials: z.string().trim().nullable().optional(),
-  benefits: z.string().trim().nullable().optional(),
-  status: z.enum(["draft", "published", "paused", "closed"]).optional(),
-  questions: z.array(questionSchema).optional(),
-});
+const patchJobSchema = z
+  .object({
+    title: z.string().trim().min(3).max(160).optional(),
+    department_id: z.string().uuid().optional(),
+    location_city: z.string().trim().min(2).max(100).optional(),
+    location_state: z.string().trim().length(2).optional(),
+    work_model: z.enum(["presencial", "hibrido", "remoto"]).optional(),
+    employment_type: z
+      .enum(["clt", "pj", "rca", "estagio", "jovem_aprendiz", "temporario"])
+      .optional(),
+    vacancies_count: z.coerce.number().int().min(1).max(500).optional(),
+    salary_min: z.coerce.number().min(0).nullable().optional(),
+    salary_max: z.coerce.number().min(0).nullable().optional(),
+    show_salary: z.boolean().optional(),
+    is_pcd_affirmative: z.boolean().optional(),
+    closes_at: z.string().nullable().optional(),
+    summary: z.string().trim().min(10).max(500).optional(),
+    description: z.string().trim().min(15).optional(),
+    requirements: z.string().trim().min(10).optional(),
+    differentials: z.string().trim().nullable().optional(),
+    benefits: z.string().trim().nullable().optional(),
+    status: z.enum(["draft", "published", "paused", "closed"]).optional(),
+    questions: z.array(questionSchema).max(20).optional(),
+  })
+  .refine(
+    (d) =>
+      d.salary_min === null ||
+      d.salary_min === undefined ||
+      d.salary_max === null ||
+      d.salary_max === undefined ||
+      d.salary_max >= d.salary_min,
+    { message: "O salário máximo deve ser maior ou igual ao salário mínimo." }
+  );
 
 export async function PATCH(
   request: Request,
@@ -58,11 +70,31 @@ export async function PATCH(
     const { questions, ...jobFields } = parsed.data;
     const supabase = await createClient();
 
+    const { data: existingJob } = await supabase
+      .from("jobs")
+      .select("id, title, published_at, status")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!existingJob) {
+      return NextResponse.json(
+        { error: "Vaga não encontrada." },
+        { status: 404 }
+      );
+    }
+
     const updatePayload: Record<string, unknown> = { ...jobFields };
     if (jobFields.location_state) {
       updatePayload.location_state = jobFields.location_state.toUpperCase();
     }
-    if (jobFields.status === "published") {
+    if (jobFields.closes_at !== undefined) {
+      updatePayload.closes_at =
+        jobFields.closes_at && !Number.isNaN(Date.parse(jobFields.closes_at))
+          ? new Date(jobFields.closes_at).toISOString()
+          : null;
+    }
+    // Só define published_at na primeira publicação (preserva idade da vaga / Google for Jobs!)
+    if (jobFields.status === "published" && !existingJob.published_at) {
       updatePayload.published_at = new Date().toISOString();
     }
 
@@ -97,6 +129,17 @@ export async function PATCH(
       }
     }
 
+    await logAudit({
+      staff,
+      action: "job.updated",
+      entityType: "job",
+      entityId: id,
+      details: {
+        title: jobFields.title || existingJob.title,
+        status: jobFields.status || existingJob.status,
+      },
+    });
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Erro PATCH /api/admin/jobs/[id]:", err);
@@ -118,9 +161,27 @@ export async function DELETE(
 
   const { id } = await params;
   const supabase = await createClient();
+  const { data: existing } = await supabase
+    .from("jobs")
+    .select("title")
+    .eq("id", id)
+    .maybeSingle();
+
   const { error } = await supabase.from("jobs").delete().eq("id", id);
   if (error) {
-    return NextResponse.json({ error: "Erro ao excluir vaga." }, { status: 500 });
+    return NextResponse.json(
+      { error: "Erro ao excluir vaga." },
+      { status: 500 }
+    );
   }
+
+  await logAudit({
+    staff,
+    action: "job.deleted",
+    entityType: "job",
+    entityId: id,
+    details: { title: existing?.title || null },
+  });
+
   return NextResponse.json({ ok: true });
 }

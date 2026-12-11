@@ -2,17 +2,21 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { z } from "zod";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { isSafeHttpUrl } from "@/lib/utils";
 
 const profileSchema = z.object({
-  full_name: z.string().trim().min(3, "Informe seu nome completo."),
-  phone: z.string().trim().min(10, "Informe um WhatsApp/telefone válido."),
-  city: z.string().trim().min(2, "Informe sua cidade."),
+  full_name: z.string().trim().min(3, "Informe seu nome completo.").max(140),
+  phone: z.string().trim().min(10, "Informe um WhatsApp/telefone válido.").max(24),
+  city: z.string().trim().min(2, "Informe sua cidade.").max(100),
   state: z.string().trim().length(2, "Informe a UF."),
   linkedin_url: z
     .string()
     .trim()
     .optional()
-    .transform((v) => v || null),
+    .transform((v) => v || null)
+    .refine((v) => !v || isSafeHttpUrl(v), {
+      message: "Informe uma URL válida começando com http:// ou https://.",
+    }),
   professional_summary: z
     .string()
     .trim()
@@ -32,6 +36,16 @@ export async function GET() {
     return NextResponse.json({ authenticated: false, candidate: null });
   }
 
+  // Isola contas de equipe RH da Área do Candidato
+  const role = user.app_metadata?.role;
+  if (role === "admin" || role === "recruiter") {
+    return NextResponse.json({
+      authenticated: false,
+      isStaff: true,
+      candidate: null,
+    });
+  }
+
   const admin = createAdminClient();
   const email = (user.email || "").toLowerCase();
 
@@ -41,24 +55,24 @@ export async function GET() {
     .eq("auth_user_id", user.id)
     .maybeSingle();
 
-  // Caso exista cadastro prévio por e-mail sem auth_user_id, vincula agora
-  if (!candidate && email) {
+  // Só vincula cadastro prévio por e-mail se o e-mail estiver confirmado E sem outro dono!
+  if (!candidate && email && user.email_confirmed_at) {
     const { data: byEmail } = await admin
       .from("candidates")
       .select("*")
-      .ilike("email", email)
+      .eq("email", email)
+      .is("auth_user_id", null)
       .maybeSingle();
 
-    if (byEmail && !byEmail.auth_user_id) {
+    if (byEmail) {
       const { data: linked } = await admin
         .from("candidates")
         .update({ auth_user_id: user.id })
         .eq("id", byEmail.id)
+        .is("auth_user_id", null)
         .select("*")
-        .single();
-      candidate = linked || byEmail;
-    } else {
-      candidate = byEmail;
+        .maybeSingle();
+      candidate = linked;
     }
   }
 
@@ -84,7 +98,18 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser();
 
   if (!user || !user.email) {
-    return NextResponse.json({ error: "Faça login para salvar seu perfil." }, { status: 401 });
+    return NextResponse.json(
+      { error: "Faça login para salvar seu perfil." },
+      { status: 401 }
+    );
+  }
+
+  const role = user.app_metadata?.role;
+  if (role === "admin" || role === "recruiter") {
+    return NextResponse.json(
+      { error: "Contas internas de RH não podem editar perfil de candidato." },
+      { status: 403 }
+    );
   }
 
   try {
@@ -107,6 +132,18 @@ export async function POST(request: Request) {
     }
 
     const admin = createAdminClient();
+    const email = user.email.toLowerCase();
+
+    const { data: existing } = await admin
+      .from("candidates")
+      .select("id, auth_user_id, resume_path")
+      .eq("email", email)
+      .maybeSingle();
+
+    if (existing?.auth_user_id && existing.auth_user_id !== user.id) {
+      return NextResponse.json({ error: "Não autorizado." }, { status: 403 });
+    }
+
     let resumePath: string | null = null;
     let resumeFilename: string | null = null;
     const resumeFile = formData.get("resume");
@@ -152,7 +189,6 @@ export async function POST(request: Request) {
       resumeFilename = resumeFile.name;
     }
 
-    const email = user.email.toLowerCase();
     const { data: updated, error } = await admin
       .from("candidates")
       .upsert(

@@ -3,23 +3,29 @@ import crypto from "crypto";
 import { z } from "zod";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { evaluateScreeningAnswers } from "@/lib/constants";
+import { isSafeHttpUrl } from "@/lib/utils";
 import { brand } from "@/lib/brand";
 
 const applicationSchema = z.object({
   job_id: z.string().uuid("Vaga inválida."),
-  full_name: z.string().trim().min(3, "Informe seu nome completo."),
-  email: z.string().trim().email("Informe um e-mail válido."),
+  full_name: z.string().trim().min(3, "Informe seu nome completo.").max(140),
+  email: z.string().trim().email("Informe um e-mail válido.").max(180),
   phone: z
     .string()
     .trim()
-    .min(10, "Informe um telefone/WhatsApp válido com DDD."),
-  city: z.string().trim().min(2, "Informe sua cidade."),
+    .min(10, "Informe um telefone/WhatsApp válido com DDD.")
+    .max(24),
+  city: z.string().trim().min(2, "Informe sua cidade.").max(100),
   state: z.string().trim().length(2, "Informe a sigla do estado (UF)."),
   linkedin_url: z
     .string()
     .trim()
     .optional()
-    .transform((v) => v || null),
+    .transform((v) => v || null)
+    .refine((v) => !v || isSafeHttpUrl(v), {
+      message: "Informe uma URL válida começando com http:// ou https://.",
+    }),
   professional_summary: z
     .string()
     .trim()
@@ -35,8 +41,10 @@ const applicationSchema = z.object({
     .trim()
     .max(60)
     .optional()
-    .transform((v) => (v ? v.toLowerCase().replace(/[^a-z0-9_-]/g, "") : "portal")),
-  answers: z.record(z.string(), z.string()).default({}),
+    .transform((v) =>
+      v ? v.toLowerCase().replace(/[^a-z0-9_-]/g, "") : "portal"
+    ),
+  answers: z.record(z.string(), z.string().max(1000)).default({}),
 });
 
 function generateProtocol(): string {
@@ -50,7 +58,10 @@ export async function POST(request: Request) {
   const rl = checkRateLimit(`apply:${ip}`, 15, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Muitas tentativas em sequência. Aguarde um minuto e tente novamente." },
+      {
+        error:
+          "Muitas tentativas em sequência. Aguarde um minuto e tente novamente.",
+      },
       { status: 429 }
     );
   }
@@ -110,10 +121,10 @@ export async function POST(request: Request) {
     const normalizedEmail = data.email.toLowerCase();
     const admin = createAdminClient();
 
-    // 1. Confirma vaga publicada e carrega perguntas para calcular score automático
+    // 1. Confirma vaga publicada, prazo e perguntas obrigatórias
     const { data: job, error: jobError } = await admin
       .from("jobs")
-      .select("id, title, status, questions:job_questions(*)")
+      .select("id, title, status, closes_at, questions:job_questions(*)")
       .eq("id", data.job_id)
       .maybeSingle();
 
@@ -131,32 +142,61 @@ export async function POST(request: Request) {
       );
     }
 
-    // Cálculo automático de aderência e knockout
+    if (job.closes_at && new Date(job.closes_at).getTime() < Date.now()) {
+      return NextResponse.json(
+        { error: "O prazo de inscrições para esta vaga já foi encerrado." },
+        { status: 400 }
+      );
+    }
+
     const jobQuestions = (job.questions || []) as {
       question_text: string;
+      is_required: boolean;
       is_knockout: boolean;
       expected_answer: string | null;
     }[];
-    const scoredQuestions = jobQuestions.filter((q) => q.expected_answer);
-    let knockoutPassed = true;
-    let matchedCount = 0;
 
-    for (const q of scoredQuestions) {
-      const ans = (data.answers[q.question_text] || "").trim().toLowerCase();
-      const expected = (q.expected_answer || "").trim().toLowerCase();
-      if (ans === expected) {
-        matchedCount += 1;
-      } else if (q.is_knockout) {
-        knockoutPassed = false;
+    for (const q of jobQuestions) {
+      if (q.is_required && !(data.answers[q.question_text] || "").trim()) {
+        return NextResponse.json(
+          { error: `Responda à pergunta obrigatória: "${q.question_text}"` },
+          { status: 400 }
+        );
       }
     }
 
-    const screeningScore =
-      scoredQuestions.length > 0
-        ? Math.round((matchedCount / scoredQuestions.length) * 100)
-        : 100;
+    const { screeningScore, knockoutPassed } = evaluateScreeningAnswers(
+      jobQuestions,
+      data.answers
+    );
 
-    // 2. Upload do currículo em PDF com validação de assinatura binária (%PDF-)
+    // 2. Verifica candidato e duplicidade ANTES de subir PDF ou sobrescrever PII!
+    const { data: existingCand } = await admin
+      .from("candidates")
+      .select("id, auth_user_id, resume_path, resume_filename")
+      .eq("email", normalizedEmail)
+      .maybeSingle();
+
+    if (existingCand) {
+      const { data: existingApp } = await admin
+        .from("applications")
+        .select("protocol")
+        .eq("job_id", data.job_id)
+        .eq("candidate_id", existingCand.id)
+        .maybeSingle();
+
+      if (existingApp) {
+        return NextResponse.json(
+          {
+            error: `Você já se candidatou para esta vaga. Seu protocolo é ${existingApp.protocol}.`,
+            protocol: existingApp.protocol,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    // 3. Upload validado de PDF (%PDF- magic bytes) apenas quando candidatura é válida
     let resumePath: string | null = null;
     let resumeFilename: string | null = null;
     const resumeFile = formData.get("resume");
@@ -169,13 +209,15 @@ export async function POST(request: Request) {
         );
       }
 
-      const arrayBuffer = await resumeFile.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
+      const buffer = Buffer.from(await resumeFile.arrayBuffer());
       const headerSignature = buffer.subarray(0, 5).toString("ascii");
 
       if (resumeFile.type !== "application/pdf" || headerSignature !== "%PDF-") {
         return NextResponse.json(
-          { error: "Envie um arquivo PDF válido (assinatura binária verificada)." },
+          {
+            error:
+              "Envie um arquivo PDF válido (assinatura binária verificada).",
+          },
           { status: 400 }
         );
       }
@@ -205,71 +247,63 @@ export async function POST(request: Request) {
       resumeFilename = resumeFile.name;
     }
 
-    // 3. Upsert do candidato por e-mail (vinculando auth_user_id se logado e reaproveitando currículo salvo)
+    // 4. Segurança de conta: só vincula auth_user_id se o e-mail logado for EXATAMENTE o mesmo e role === candidate
+    const isAuthenticatedOwner =
+      Boolean(authUser) &&
+      authUser!.email?.toLowerCase() === normalizedEmail &&
+      authUser!.app_metadata?.role === "candidate";
+
+    const effectiveResumePath =
+      resumePath || (isAuthenticatedOwner ? existingCand?.resume_path : null) || null;
+    const effectiveResumeFilename =
+      resumeFilename ||
+      (isAuthenticatedOwner ? existingCand?.resume_filename : null) ||
+      null;
+
     const retentionUntil = new Date();
     retentionUntil.setMonth(retentionUntil.getMonth() + 12);
 
-    const { data: existingCand } = await admin
-      .from("candidates")
-      .select("id, auth_user_id, resume_path, resume_filename")
-      .ilike("email", normalizedEmail)
-      .maybeSingle();
+    let candidateId: string;
 
-    const effectiveResumePath = resumePath || existingCand?.resume_path || null;
-    const effectiveResumeFilename =
-      resumeFilename || existingCand?.resume_filename || null;
+    if (existingCand && existingCand.auth_user_id && !isAuthenticatedOwner) {
+      // Conta já protegida por login: não sobrescreve PII do perfil sem autenticação; apenas vincula candidatura
+      candidateId = existingCand.id;
+    } else {
+      const candidatePayload = {
+        ...(isAuthenticatedOwner && (!existingCand || !existingCand.auth_user_id)
+          ? { auth_user_id: authUser!.id }
+          : {}),
+        full_name: data.full_name,
+        email: normalizedEmail,
+        phone: data.phone.replace(/\D/g, ""),
+        city: data.city,
+        state: data.state,
+        linkedin_url: data.linkedin_url,
+        professional_summary: data.professional_summary,
+        is_pcd: data.is_pcd,
+        lgpd_consent_at: new Date().toISOString(),
+        lgpd_retention_until: retentionUntil.toISOString(),
+        ...(resumePath
+          ? { resume_path: resumePath, resume_filename: resumeFilename }
+          : {}),
+      };
 
-    const candidatePayload = {
-      ...(authUser && (!existingCand || !existingCand.auth_user_id)
-        ? { auth_user_id: authUser.id }
-        : {}),
-      full_name: data.full_name,
-      email: normalizedEmail,
-      phone: data.phone.replace(/\D/g, ""),
-      city: data.city,
-      state: data.state,
-      linkedin_url: data.linkedin_url,
-      professional_summary: data.professional_summary,
-      is_pcd: data.is_pcd,
-      lgpd_consent_at: new Date().toISOString(),
-      lgpd_retention_until: retentionUntil.toISOString(),
-      ...(resumePath
-        ? { resume_path: resumePath, resume_filename: resumeFilename }
-        : {}),
-    };
+      const { data: candidate, error: candidateError } = await admin
+        .from("candidates")
+        .upsert(candidatePayload, { onConflict: "email" })
+        .select("id")
+        .single();
 
-    const { data: candidate, error: candidateError } = await admin
-      .from("candidates")
-      .upsert(candidatePayload, { onConflict: "email" })
-      .select("id")
-      .single();
-
-    if (candidateError || !candidate) {
-      return NextResponse.json(
-        { error: "Erro ao registrar dados do candidato." },
-        { status: 500 }
-      );
+      if (candidateError || !candidate) {
+        return NextResponse.json(
+          { error: "Erro ao registrar dados do candidato." },
+          { status: 500 }
+        );
+      }
+      candidateId = candidate.id;
     }
 
-    // 4. Verifica duplicidade para a mesma vaga
-    const { data: existingApp } = await admin
-      .from("applications")
-      .select("protocol")
-      .eq("job_id", data.job_id)
-      .eq("candidate_id", candidate.id)
-      .maybeSingle();
-
-    if (existingApp) {
-      return NextResponse.json(
-        {
-          error: `Você já se candidatou para esta vaga. Seu protocolo é ${existingApp.protocol}.`,
-          protocol: existingApp.protocol,
-        },
-        { status: 409 }
-      );
-    }
-
-    // 5. Cria candidatura + evento inicial
+    // 5. Cria candidatura (com tratamento de corrida 23505)
     const protocol = generateProtocol();
     const utmSource = data.utm_source || "portal";
     const { data: application, error: appError } = await admin
@@ -277,7 +311,7 @@ export async function POST(request: Request) {
       .insert({
         protocol,
         job_id: data.job_id,
-        candidate_id: candidate.id,
+        candidate_id: candidateId,
         stage: "inscrito",
         answers: data.answers,
         resume_path: effectiveResumePath,
@@ -291,6 +325,12 @@ export async function POST(request: Request) {
       .single();
 
     if (appError || !application) {
+      if (appError?.code === "23505") {
+        return NextResponse.json(
+          { error: "Você já possui uma candidatura registrada para esta vaga." },
+          { status: 409 }
+        );
+      }
       return NextResponse.json(
         { error: "Não foi possível concluir a candidatura." },
         { status: 500 }

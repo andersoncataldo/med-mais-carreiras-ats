@@ -77,7 +77,12 @@ export async function PATCH(
         parsed.data.stage === "reprovado" ||
         parsed.data.stage === "banco_talentos"
       ) {
+        updatePayload.hired_at = null;
         updatePayload.closed_at = nowIso;
+      } else {
+        // Voltou para etapa ativa: limpa datas terminais para manter Time-to-Hire preciso
+        updatePayload.hired_at = null;
+        updatePayload.closed_at = null;
       }
     }
     if (parsed.data.rating !== undefined) {

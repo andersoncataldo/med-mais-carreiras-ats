@@ -5,7 +5,7 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit";
 
 const patchUserSchema = z.object({
-  full_name: z.string().trim().min(3).optional(),
+  full_name: z.string().trim().min(3).max(140).optional(),
   role: z.enum(["admin", "recruiter"]).optional(),
   is_active: z.boolean().optional(),
 });
@@ -37,21 +37,36 @@ export async function PATCH(
       );
     }
 
+    if (id === staff.id && parsed.data.role && parsed.data.role !== "admin") {
+      return NextResponse.json(
+        { error: "Você não pode remover a própria permissão de Administrador." },
+        { status: 400 }
+      );
+    }
+
     const admin = createAdminClient();
 
-    // Sincroniza app_metadata.role no Supabase Auth (usado pelo RLS!)
     const authPatch: Record<string, unknown> = {};
     if (parsed.data.role) {
       authPatch.app_metadata = { role: parsed.data.role };
     }
     if (parsed.data.is_active === false) {
-      authPatch.ban_duration = "876000h"; // bloqueia novas sessões
+      authPatch.ban_duration = "876000h";
     } else if (parsed.data.is_active === true) {
       authPatch.ban_duration = "none";
     }
 
     if (Object.keys(authPatch).length > 0) {
-      await admin.auth.admin.updateUserById(id, authPatch);
+      const { error: authErr } = await admin.auth.admin.updateUserById(
+        id,
+        authPatch
+      );
+      if (authErr) {
+        return NextResponse.json(
+          { error: "Falha ao sincronizar permissões no Supabase Auth." },
+          { status: 500 }
+        );
+      }
     }
 
     const { data: profile, error } = await admin

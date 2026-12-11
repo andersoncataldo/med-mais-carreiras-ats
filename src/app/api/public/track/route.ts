@@ -1,6 +1,17 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { unwrapOne } from "@/lib/utils";
+
+const trackQuerySchema = z.object({
+  protocol: z
+    .string()
+    .trim()
+    .min(6, "Informe um código de protocolo válido.")
+    .max(40),
+  email: z.string().trim().email("Informe um e-mail válido."),
+});
 
 export async function GET(request: Request) {
   const ip = getClientIp(request);
@@ -13,21 +24,27 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const protocol = (searchParams.get("protocol") || "").trim().toUpperCase();
-    const email = (searchParams.get("email") || "").trim().toLowerCase();
+    const parsed = trackQuerySchema.safeParse({
+      protocol: searchParams.get("protocol") || "",
+      email: searchParams.get("email") || "",
+    });
 
-    if (!protocol || !email) {
+    if (!parsed.success) {
       return NextResponse.json(
         {
           error:
+            parsed.error.issues[0]?.message ||
             "Informe o código de protocolo e o e-mail utilizado na candidatura.",
         },
         { status: 400 }
       );
     }
 
+    const protocol = parsed.data.protocol.toUpperCase();
+    const email = parsed.data.email.toLowerCase();
     const admin = createAdminClient();
 
+    // Consulta exata por protocolo + e-mail normalizado (nunca usar ILIKE com entrada do usuário!)
     const { data, error } = await admin
       .from("applications")
       .select(
@@ -64,7 +81,7 @@ export async function GET(request: Request) {
       `
       )
       .eq("protocol", protocol)
-      .ilike("candidate.email", email)
+      .eq("candidate.email", email)
       .maybeSingle();
 
     if (error) {
@@ -85,15 +102,10 @@ export async function GET(request: Request) {
       );
     }
 
-    const candidateObj = Array.isArray(data.candidate)
-      ? data.candidate[0]
-      : data.candidate;
+    const candidateObj = unwrapOne(data.candidate);
     const firstName = candidateObj?.full_name?.split(" ")[0] || "Candidato(a)";
-    const offerObj = Array.isArray(data.offer)
-      ? data.offer[0] || null
-      : data.offer || null;
+    const offerObj = unwrapOne(data.offer);
 
-    // Lista também outras candidaturas do mesmo titular já autenticado pelo par protocolo+email
     let otherApplications: {
       protocol: string;
       stage: string;
@@ -107,10 +119,11 @@ export async function GET(request: Request) {
         .select("protocol, stage, created_at, job:jobs(title)")
         .eq("candidate_id", candidateObj.id)
         .neq("protocol", protocol)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .limit(20);
 
       otherApplications = (others || []).map((o) => {
-        const j = Array.isArray(o.job) ? o.job[0] : o.job;
+        const j = unwrapOne(o.job);
         return {
           protocol: o.protocol,
           stage: o.stage,

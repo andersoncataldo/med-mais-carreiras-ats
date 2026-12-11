@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { brand } from "@/lib/brand";
+import { escapeHtml } from "@/lib/utils";
 
 interface SendEmailParams {
   to: string;
@@ -32,10 +33,10 @@ export async function sendCorporateEmail(params: SendEmailParams) {
     html:
       params.html ||
       `<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;max-width:560px;line-height:1.6">
-        <p style="font-size:11px;font-weight:700;letter-spacing:1.6px;color:#2f3e68;text-transform:uppercase">${brand.eyebrow}</p>
-        <div style="white-space:pre-line;font-size:14px;color:#334155">${params.text.replace(/</g, "&lt;")}</div>
+        <p style="font-size:11px;font-weight:700;letter-spacing:1.6px;color:#2f3e68;text-transform:uppercase">${escapeHtml(brand.eyebrow)}</p>
+        <div style="white-space:pre-line;font-size:14px;color:#334155">${escapeHtml(params.text)}</div>
         <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0"/>
-        <p style="font-size:11px;color:#64748b">${brand.legalName} &bull; CNPJ ${brand.cnpj}</p>
+        <p style="font-size:11px;color:#64748b">${escapeHtml(brand.legalName)} &bull; CNPJ ${escapeHtml(brand.cnpj)}</p>
       </div>`,
   });
 
@@ -59,7 +60,12 @@ export function buildInterviewIcs(params: {
       .replace(/\.\d{3}Z$/, "Z");
 
   const escapeIcs = (str: string) =>
-    str.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+    str
+      .replace(/\r/g, "")
+      .replace(/\\/g, "\\\\")
+      .replace(/\n/g, "\\n")
+      .replace(/,/g, "\\,")
+      .replace(/;/g, "\\;");
 
   return [
     "BEGIN:VCALENDAR",

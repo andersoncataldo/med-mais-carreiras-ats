@@ -18,12 +18,13 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { brand } from "@/lib/brand";
+import { sanitizeRedirectPath } from "@/lib/constants";
 import { LogoBadge } from "@/components/logo-badge";
 
 function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/admin";
+  const redirectTo = sanitizeRedirectPath(searchParams.get("redirect"), "/admin");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -92,7 +93,7 @@ function LoginFormContent() {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#f8fafc] px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-[#e2e8f0] bg-white p-6 shadow-lg sm:p-8">
+      <div className="w-full max-w-md rounded-lg border border-[#e2e8f0] bg-white p-6 shadow-lg sm:p-8">
         {/* Cabeçalho fiel à Central Grupo Mais */}
         <div className="flex flex-col items-center text-center">
           <LogoBadge size="lg" />
