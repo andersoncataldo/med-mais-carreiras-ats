@@ -83,6 +83,7 @@ export default async function CareersHomePage() {
 
   const displayEyebrow = settings?.eyebrow || brand.eyebrow;
   const displayCompany = settings?.company_name || brand.companyName;
+  const heroTitle = settings?.hero_title;
   const heroSubtitle =
     settings?.hero_subtitle ||
     "Confira as oportunidades abertas nas áreas de logística, comercial, RCA, compras, financeiro, administrativo e tecnologia.";
@@ -97,10 +98,17 @@ export default async function CareersHomePage() {
           <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
             <p className="enterprise-eyebrow">{displayEyebrow}</p>
             <h1 className="enterprise-page-title mt-2 max-w-3xl text-3xl sm:text-[2.6rem]">
-              Trabalhe na{" "}
-              <span className="font-semibold text-[#2f3e68]">
-                {displayCompany}
-              </span>
+              {heroTitle &&
+              heroTitle !== `Construa sua carreira na ${displayCompany}` ? (
+                heroTitle
+              ) : (
+                <>
+                  Trabalhe na{" "}
+                  <span className="font-semibold text-[#2f3e68]">
+                    {displayCompany}
+                  </span>
+                </>
+              )}
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#475569] sm:text-[15px]">
               {heroSubtitle}
@@ -147,14 +155,11 @@ export default async function CareersHomePage() {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#d97706]" />
               <div>
                 <p className="font-bold">
-                  Banco Supabase local ainda não está conectado
+                  Portal temporariamente indisponível
                 </p>
                 <p className="mt-1">
-                  Abra o Docker Desktop e execute{" "}
-                  <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[#0f172a]">
-                    npm run db:start
-                  </code>{" "}
-                  para carregar as vagas e áreas.
+                  Não foi possível carregar as vagas no momento. Tente
+                  novamente em alguns instantes.
                 </p>
               </div>
             </div>

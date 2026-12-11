@@ -55,7 +55,9 @@ import {
   formatDateBR,
   formatDateTimeBR,
   formatPhoneBR,
+  isSafeHttpUrl,
 } from "@/lib/utils";
+import { Toast, type ToastMessage } from "@/components/ui/toast";
 
 interface JobOption {
   id: string;
@@ -143,6 +145,13 @@ export function KanbanBoard({
   const [emailBody, setEmailBody] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
   const [drawerMsg, setDrawerMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  function showToast(type: ToastMessage["type"], text: string) {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4000);
+  }
 
   // Notes
   const [noteInput, setNoteInput] = useState("");
@@ -222,26 +231,111 @@ export function KanbanBoard({
     [applications, compareIds]
   );
 
+  // Fecha Drawer ou Modal de Comparação com tecla ESC
   useEffect(() => {
-    const path = selectedApp?.resume_path || selectedApp?.candidate?.resume_path;
-    if (!selectedApp || drawerTab !== "curriculo" || !path) {
-      return;
+    if (!selectedAppId && !compareModalOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (compareModalOpen) setCompareModalOpen(false);
+        else if (selectedAppId) setSelectedAppId(null);
+      }
     }
-    let cancelled = false;
-    setLoadingResume(true);
-    setResumeUrl(null);
-    fetch(`/api/admin/resumes?path=${encodeURIComponent(path)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!cancelled && data.url) setResumeUrl(data.url);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingResume(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedApp, drawerTab]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedAppId, compareModalOpen]);
+
+  async function selectDrawerTab(nextTab: DrawerTab, appOverride?: Application) {
+    setDrawerTab(nextTab);
+    const targetApp = appOverride || selectedApp;
+    const path = targetApp?.resume_path || targetApp?.candidate?.resume_path;
+    if (nextTab === "curriculo" && path) {
+      setLoadingResume(true);
+      setResumeUrl(null);
+      try {
+        const r = await fetch(`/api/admin/resumes?path=${encodeURIComponent(path)}`);
+        const data = await r.json();
+        if (r.ok && data.url) setResumeUrl(data.url);
+        else showToast("error", data.error || "Não foi possível carregar o PDF.");
+      } catch {
+        showToast("error", "Erro ao carregar currículo.");
+      } finally {
+        setLoadingResume(false);
+      }
+    }
+  }
+
+  async function handleBulkMove(targetStage: ApplicationStage) {
+    if (compareIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const results = await Promise.all(
+        compareIds.map((id) =>
+          fetch(`/api/admin/applications/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ stage: targetStage }),
+          })
+        )
+      );
+      const okCount = results.filter((r) => r.ok).length;
+      if (okCount > 0) {
+        setApplications((prev) =>
+          prev.map((a) =>
+            compareIds.includes(a.id) ? { ...a, stage: targetStage } : a
+          )
+        );
+        showToast(
+          "success",
+          `${okCount} candidato(s) movido(s) para ${STAGE_MAP[targetStage].label}.`
+        );
+        setCompareIds([]);
+      }
+    } catch {
+      showToast("error", "Erro ao executar movimentação em massa.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleUpdateInterviewStatus(
+    interviewId: string,
+    status: "completed" | "cancelled"
+  ) {
+    if (!selectedApp) return;
+    try {
+      const res = await fetch(
+        `/api/admin/applications/${selectedApp.id}/interviews`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ interview_id: interviewId, status }),
+        }
+      );
+      const data = await res.json();
+      if (res.ok && data.interview) {
+        setApplications((prev) =>
+          prev.map((a) =>
+            a.id === selectedApp.id
+              ? {
+                  ...a,
+                  interviews: (a.interviews || []).map((iv) =>
+                    iv.id === interviewId ? data.interview : iv
+                  ),
+                }
+              : a
+          )
+        );
+        showToast(
+          "success",
+          status === "completed"
+            ? "Entrevista marcada como concluída."
+            : "Entrevista cancelada."
+        );
+      }
+    } catch {
+      showToast("error", "Erro ao atualizar entrevista.");
+    }
+  }
 
   function openDrawer(app: Application, initialTab: DrawerTab = "resumo") {
     setSelectedAppId(app.id);
@@ -625,7 +719,23 @@ export function KanbanBoard({
         </label>
 
         {compareIds.length > 0 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => handleBulkMove("triagem")}
+              className="btn-secondary min-h-9 px-2.5 text-xs"
+            >
+              Mover Triagem ({compareIds.length})
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => handleBulkMove("banco_talentos")}
+              className="btn-secondary min-h-9 px-2.5 text-xs"
+            >
+              Banco Talentos
+            </button>
             <button
               type="button"
               disabled={compareIds.length < 2}
@@ -637,6 +747,7 @@ export function KanbanBoard({
             </button>
             <button
               type="button"
+              aria-label="Limpar seleção"
               onClick={() => setCompareIds([])}
               title="Limpar seleção"
               className="btn-secondary min-h-9 px-2.5 text-xs"
@@ -799,8 +910,16 @@ export function KanbanBoard({
 
       {/* Modal Comparador Lado a Lado de Finalistas */}
       {compareModalOpen && comparedApps.length >= 2 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1427]/55 p-4 backdrop-blur-[1px]">
-          <div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Comparação de Finalistas"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCompareModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1427]/55 p-4 backdrop-blur-[1px]"
+        >
+          <div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-lg border border-[#e2e8f0] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#e2e8f0] pb-4">
               <div>
                 <p className="enterprise-page-badge">
@@ -966,7 +1085,12 @@ export function KanbanBoard({
 
       {/* Drawer Lateral Enterprise com 5 Abas */}
       {selectedApp && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Detalhes de ${selectedApp.candidate?.full_name || "Candidato"}`}
+          className="fixed inset-0 z-50 flex justify-end"
+        >
           <button
             type="button"
             aria-label="Fechar detalhes"
@@ -1014,6 +1138,7 @@ export function KanbanBoard({
               </div>
               <button
                 type="button"
+                aria-label="Fechar painel do candidato"
                 onClick={() => setSelectedAppId(null)}
                 className="rounded-lg p-1.5 text-[#64748b] hover:bg-[#f1f5f9] cursor-pointer"
               >
@@ -1022,11 +1147,16 @@ export function KanbanBoard({
             </div>
 
             {/* 5 Abas do Drawer */}
-            <div className="ds-abas !mb-0 px-4 pt-1">
+            <div
+              className="ds-abas !mb-0 px-4 pt-1"
+              role="tablist"
+              aria-label="Seções do candidato"
+            >
               <button
                 type="button"
+                role="tab"
                 aria-selected={drawerTab === "resumo"}
-                onClick={() => setDrawerTab("resumo")}
+                onClick={() => selectDrawerTab("resumo")}
                 className="ds-aba !px-3"
               >
                 <User className="h-3.5 w-3.5" />
@@ -1034,8 +1164,9 @@ export function KanbanBoard({
               </button>
               <button
                 type="button"
+                role="tab"
                 aria-selected={drawerTab === "curriculo"}
-                onClick={() => setDrawerTab("curriculo")}
+                onClick={() => selectDrawerTab("curriculo")}
                 className="ds-aba !px-3"
               >
                 <FileText className="h-3.5 w-3.5" />
@@ -1043,8 +1174,9 @@ export function KanbanBoard({
               </button>
               <button
                 type="button"
+                role="tab"
                 aria-selected={drawerTab === "scorecard"}
-                onClick={() => setDrawerTab("scorecard")}
+                onClick={() => selectDrawerTab("scorecard")}
                 className="ds-aba !px-3"
               >
                 <ClipboardCheck className="h-3.5 w-3.5" />
@@ -1052,8 +1184,9 @@ export function KanbanBoard({
               </button>
               <button
                 type="button"
+                role="tab"
                 aria-selected={drawerTab === "entrevistas"}
-                onClick={() => setDrawerTab("entrevistas")}
+                onClick={() => selectDrawerTab("entrevistas")}
                 className="ds-aba !px-3"
               >
                 <Calendar className="h-3.5 w-3.5" />
@@ -1061,8 +1194,9 @@ export function KanbanBoard({
               </button>
               <button
                 type="button"
+                role="tab"
                 aria-selected={drawerTab === "decisao"}
-                onClick={() => setDrawerTab("decisao")}
+                onClick={() => selectDrawerTab("decisao")}
                 className="ds-aba !px-3"
               >
                 <Award className="h-3.5 w-3.5" />
@@ -1142,9 +1276,9 @@ export function KanbanBoard({
                       {selectedApp.candidate?.city} -{" "}
                       {selectedApp.candidate?.state}
                     </p>
-                    {selectedApp.candidate?.linkedin_url && (
+                    {isSafeHttpUrl(selectedApp.candidate?.linkedin_url) && (
                       <a
-                        href={selectedApp.candidate.linkedin_url}
+                        href={selectedApp.candidate!.linkedin_url!}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 font-semibold text-[#2f3e68] hover:underline"
@@ -1567,6 +1701,13 @@ export function KanbanBoard({
                       placeholder="Link da reunião ou endereço da unidade"
                       className="form-input min-h-9 text-xs"
                     />
+                    <input
+                      type="text"
+                      value={ivNotes}
+                      onChange={(e) => setIvNotes(e.target.value)}
+                      placeholder="Pauta ou observações da entrevista (opcional)"
+                      className="form-input min-h-9 text-xs"
+                    />
                     <button
                       type="submit"
                       disabled={savingInterview}
@@ -1600,13 +1741,58 @@ export function KanbanBoard({
                               {iv.duration_minutes} min
                             </p>
                           </div>
-                          <a
-                            href={`/api/admin/applications/${selectedApp.id}/interviews?interviewId=${iv.id}`}
-                            className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            Baixar .ics
-                          </a>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`status-badge ${
+                                iv.status === "completed"
+                                  ? "badge-success"
+                                  : iv.status === "cancelled"
+                                    ? "badge-danger"
+                                    : "badge-info"
+                              }`}
+                            >
+                              {iv.status === "completed"
+                                ? "Concluída"
+                                : iv.status === "cancelled"
+                                  ? "Cancelada"
+                                  : "Agendada"}
+                            </span>
+                            {iv.status === "scheduled" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateInterviewStatus(
+                                      iv.id,
+                                      "completed"
+                                    )
+                                  }
+                                  className="btn-secondary min-h-7 px-2 py-0.5 text-[11px]"
+                                >
+                                  Concluir
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateInterviewStatus(
+                                      iv.id,
+                                      "cancelled"
+                                    )
+                                  }
+                                  className="btn-danger-outline px-2 py-0.5 text-[11px]"
+                                >
+                                  Cancelar
+                                </button>
+                              </>
+                            )}
+                            <a
+                              href={`/api/admin/applications/${selectedApp.id}/interviews?interviewId=${iv.id}`}
+                              className="btn-secondary min-h-7 px-2.5 py-0.5 text-[11px]"
+                            >
+                              <Download className="h-3 w-3" />
+                              .ics
+                            </a>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1964,7 +2150,7 @@ export function KanbanBoard({
                           onChange={(e) => setRejSendEmail(e.target.checked)}
                           className="h-4 w-4 rounded border-[#cbd5e1] text-[#2f3e68]"
                         />
-                        Enviar e-mail de retorno humanizado agora (SMTP/Mailpit)
+                        Enviar e-mail de retorno ao candidato agora
                       </label>
                     </div>
 
@@ -1987,6 +2173,7 @@ export function KanbanBoard({
           </div>
         </div>
       )}
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

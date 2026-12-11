@@ -6,16 +6,22 @@ import {
   Clock,
   Download,
   Kanban,
+  PieChart,
   Plus,
   Shield,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
   Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { PIPELINE_STAGES, STAGE_MAP, type ApplicationStage } from "@/lib/types";
-import { formatDateBR, formatDateTimeBR } from "@/lib/utils";
+import { brand } from "@/lib/brand";
+import {
+  PIPELINE_STAGES,
+  REJECTION_REASONS,
+  STAGE_MAP,
+  type ApplicationStage,
+} from "@/lib/types";
+import { formatDateBR, formatDateTimeBR, unwrapOne } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -25,14 +31,16 @@ const CHANNEL_LABELS: Record<string, string> = {
   linkedin: "LinkedIn",
   indicacao: "Indicação Interna",
   cartaz: "Cartaz / QR Code",
+  banco_espontaneo: "Banco Espontâneo",
+  xml_feed: "Feed XML (Agregadores)",
 };
 
 export default async function AdminDashboardPage() {
   const supabase = await createClient();
 
-  const [jobsRes, appsRes, candidatesCountRes, interviewsRes] =
+  const [jobsRes, appsRes, candidatesCountRes, interviewsRes, offersRes] =
     await Promise.all([
-      supabase.from("jobs").select("id, status, title"),
+      supabase.from("jobs").select("id, status, title").limit(200),
       supabase
         .from("applications")
         .select(
@@ -43,13 +51,15 @@ export default async function AdminDashboardPage() {
           utm_source,
           screening_score,
           knockout_passed,
+          rejection_reason,
           created_at,
           hired_at,
           job:jobs ( id, title ),
           candidate:candidates ( id, full_name, email, city, state )
         `
         )
-        .order("created_at", { ascending: false }),
+        .order("created_at", { ascending: false })
+        .limit(500),
       supabase.from("candidates").select("id", { count: "exact", head: true }),
       supabase
         .from("interviews")
@@ -61,6 +71,7 @@ export default async function AdminDashboardPage() {
           format,
           status,
           application:applications (
+            id,
             protocol,
             candidate:candidates ( full_name ),
             job:jobs ( title )
@@ -70,18 +81,28 @@ export default async function AdminDashboardPage() {
         .eq("status", "scheduled")
         .gte("scheduled_at", new Date().toISOString())
         .order("scheduled_at", { ascending: true })
-        .limit(5),
+        .limit(6),
+      supabase.from("job_offers").select("status").limit(300),
     ]);
 
   const jobs = jobsRes.data || [];
   const applications = appsRes.data || [];
   const totalCandidates = candidatesCountRes.count || 0;
   const upcomingInterviews = interviewsRes.data || [];
+  const offers = offersRes.data || [];
 
   const publishedJobs = jobs.filter((j) => j.status === "published").length;
   const hiredApps = applications.filter((a) => a.stage === "contratado");
 
-  // Time-to-Hire médio (dias da inscrição até contratação)
+  const respondedOffers = offers.filter(
+    (o) => o.status === "accepted" || o.status === "declined"
+  );
+  const acceptedOffers = offers.filter((o) => o.status === "accepted").length;
+  const offerAcceptRate =
+    respondedOffers.length > 0
+      ? Math.round((acceptedOffers / respondedOffers.length) * 100)
+      : null;
+
   const avgTimeToHireDays =
     hiredApps.length > 0
       ? Math.max(
@@ -120,29 +141,43 @@ export default async function AdminDashboardPage() {
     }))
     .sort((a, b) => b.count - a.count);
 
+  // Motivos estruturados de encerramento/reprovação
+  const reasonMap = new Map<string, number>();
+  for (const app of applications) {
+    if (app.rejection_reason) {
+      reasonMap.set(
+        app.rejection_reason,
+        (reasonMap.get(app.rejection_reason) || 0) + 1
+      );
+    }
+  }
+  const rejectionBreakdown = Array.from(reasonMap.entries())
+    .map(([id, count]) => ({
+      id,
+      label: REJECTION_REASONS.find((r) => r.id === id)?.label || id,
+      count,
+    }))
+    .sort((a, b) => b.count - a.count);
+
   return (
     <div className="space-y-6">
-      {/* Cabeçalho fiel à Central Grupo Mais */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="enterprise-page-badge">
             <ShieldCheck className="h-3.5 w-3.5" />
-            PORTAL DE TALENTOS &bull; MAIS SAÚDE
+            PORTAL DE TALENTOS &bull; {brand.companyName.toUpperCase()}
           </p>
           <h1 className="enterprise-page-title mt-1 text-[clamp(1.5rem,2.5vw,2rem)]">
             Painel de Recrutamento &amp; Seleção
           </h1>
           <p className="enterprise-page-subtitle">
-            Acompanhe vagas abertas, eficiência do funil, canais de captação e
-            entrevistas agendadas em tempo real.
+            Acompanhe vagas abertas, eficiência do funil, motivos de
+            encerramento, canais UTM e entrevistas agendadas.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href="/api/admin/export"
-            className="btn-secondary text-xs"
-          >
+          <a href="/api/admin/export" className="btn-secondary text-xs">
             <Download className="h-4 w-4 text-[#2f3e68]" />
             Exportar CSV
           </a>
@@ -157,7 +192,7 @@ export default async function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* Linha de 4 KPI Cards idênticos à Central */}
+      {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="kpi-card">
           <div className="flex items-start justify-between">
@@ -201,7 +236,10 @@ export default async function AdminDashboardPage() {
               {avgTimeToHireDays ? `${avgTimeToHireDays} dias` : "—"}
             </p>
             <p className="kpi-card-sublabel">
-              {hiredApps.length} contratação(ões) concluída(s)
+              {hiredApps.length} contratado(s)
+              {offerAcceptRate !== null
+                ? ` · ${offerAcceptRate}% aceite de propostas`
+                : ""}
             </p>
           </div>
         </div>
@@ -232,7 +270,7 @@ export default async function AdminDashboardPage() {
           </div>
           <div>
             <p className="text-sm font-bold text-[#0f172a]">
-              Governança Enterprise &amp; Conformidade LGPD Ativa
+              Governança &amp; Conformidade LGPD Ativa
             </p>
             <p className="text-xs text-[#64748b]">
               RLS em todas as tabelas, currículos em bucket privado, logs de
@@ -240,25 +278,22 @@ export default async function AdminDashboardPage() {
             </p>
           </div>
         </div>
-        <Link
-          href="/admin/administracao"
-          className="btn-secondary text-xs"
-        >
+        <Link href="/admin/administracao" className="btn-secondary text-xs">
           Abrir Administração
           <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
 
-      {/* Analytics: Funil + Origem dos Candidatos (UTM) */}
+      {/* Analytics: Funil + Origem UTM + Motivos de Encerramento */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="card-enterprise p-5 lg:col-span-7">
+        <div className="card-enterprise p-5 lg:col-span-5">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-[#0f172a]">
-                Funil de Recrutamento por Etapa
+                Funil por Etapa
               </h2>
               <p className="text-xs text-[#64748b]">
-                Volume de candidatos distribuído em cada fase do pipeline
+                Distribuição de candidatos no pipeline
               </p>
             </div>
             <span className="status-badge badge-info">
@@ -299,20 +334,20 @@ export default async function AdminDashboardPage() {
           </div>
         </div>
 
-        <div className="card-enterprise p-5 lg:col-span-5">
+        <div className="card-enterprise p-5 lg:col-span-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-[#0f172a]">
-                Canais de Captação (UTM / QR Code)
+                Canais de Captação (UTM)
               </h2>
               <p className="text-xs text-[#64748b]">
-                Origem das candidaturas por canal de divulgação
+                Origem das candidaturas recebidas
               </p>
             </div>
             <TrendingUp className="h-4 w-4 text-[#0284c7]" />
           </div>
 
-          <div className="mt-5 space-y-3.5">
+          <div className="mt-5 space-y-2.5">
             {channels.length === 0 ? (
               <p className="py-8 text-center text-xs text-[#64748b]">
                 Ainda não há dados de canais registrados.
@@ -321,7 +356,7 @@ export default async function AdminDashboardPage() {
               channels.map((ch) => (
                 <div
                   key={ch.key}
-                  className="flex items-center justify-between rounded-lg border border-[#f1f5f9] bg-[#f8fafc] px-3.5 py-2.5"
+                  className="flex items-center justify-between rounded-lg border border-[#f1f5f9] bg-[#f8fafc] px-3 py-2"
                 >
                   <div>
                     <p className="text-xs font-bold text-[#0f172a]">
@@ -336,6 +371,44 @@ export default async function AdminDashboardPage() {
                       {ch.count}
                     </p>
                     <p className="text-[11px] text-[#64748b]">{ch.pct}%</p>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="card-enterprise p-5 lg:col-span-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-[#0f172a]">
+                Motivos de Encerramento
+              </h2>
+              <p className="text-xs text-[#64748b]">
+                Indicadores de reprovação
+              </p>
+            </div>
+            <PieChart className="h-4 w-4 text-[#64748b]" />
+          </div>
+
+          <div className="mt-5 space-y-2.5">
+            {rejectionBreakdown.length === 0 ? (
+              <p className="py-8 text-center text-xs text-[#64748b]">
+                Nenhum motivo estruturado registrado ainda.
+              </p>
+            ) : (
+              rejectionBreakdown.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-[#f1f5f9] bg-[#f8fafc] px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#334155]">
+                      {item.label}
+                    </span>
+                    <span className="shrink-0 rounded bg-[#fff1f2] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#be123c]">
+                      {item.count}
+                    </span>
                   </div>
                 </div>
               ))
@@ -366,19 +439,9 @@ export default async function AdminDashboardPage() {
               </p>
             ) : (
               upcomingInterviews.map((iv) => {
-                const app = Array.isArray(iv.application)
-                  ? iv.application[0]
-                  : iv.application;
-                const cand = app?.candidate
-                  ? Array.isArray(app.candidate)
-                    ? app.candidate[0]
-                    : app.candidate
-                  : null;
-                const job = app?.job
-                  ? Array.isArray(app.job)
-                    ? app.job[0]
-                    : app.job
-                  : null;
+                const app = unwrapOne(iv.application);
+                const cand = app ? unwrapOne(app.candidate) : null;
+                const job = app ? unwrapOne(app.job) : null;
 
                 return (
                   <div key={iv.id} className="py-3 first:pt-0 last:pb-0">
@@ -395,9 +458,19 @@ export default async function AdminDashboardPage() {
                         {iv.format}
                       </span>
                     </div>
-                    <p className="mt-1.5 font-mono text-[11px] font-semibold text-[#2f3e68]">
-                      {formatDateTimeBR(iv.scheduled_at)}
-                    </p>
+                    <div className="mt-1.5 flex items-center justify-between">
+                      <p className="font-mono text-[11px] font-semibold text-[#2f3e68]">
+                        {formatDateTimeBR(iv.scheduled_at)}
+                      </p>
+                      {app?.id && (
+                        <a
+                          href={`/api/admin/applications/${app.id}/interviews?interviewId=${iv.id}`}
+                          className="text-[11px] font-semibold text-[#64748b] hover:text-[#2f3e68] hover:underline"
+                        >
+                          Baixar .ics
+                        </a>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -425,59 +498,62 @@ export default async function AdminDashboardPage() {
           </div>
 
           <div className="divide-y divide-[#f1f5f9] px-4">
-            {applications.slice(0, 6).map((app) => {
-              const candidate = Array.isArray(app.candidate)
-                ? app.candidate[0]
-                : app.candidate;
-              const job = Array.isArray(app.job) ? app.job[0] : app.job;
-              const stage = STAGE_MAP[app.stage as ApplicationStage];
+            {applications.length === 0 ? (
+              <p className="py-10 text-center text-xs text-[#64748b]">
+                Nenhuma candidatura registrada ainda.
+              </p>
+            ) : (
+              applications.slice(0, 6).map((app) => {
+                const candidate = unwrapOne(app.candidate);
+                const job = unwrapOne(app.job);
+                const stage = STAGE_MAP[app.stage as ApplicationStage];
 
-              return (
-                <div
-                  key={app.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-xs font-bold text-[#0f172a]">
-                        {candidate?.full_name || "Candidato"}
+                return (
+                  <div
+                    key={app.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-xs font-bold text-[#0f172a]">
+                          {candidate?.full_name || "Candidato"}
+                        </p>
+                        {app.screening_score !== null &&
+                          app.screening_score !== undefined && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                app.knockout_passed !== false
+                                  ? "bg-[#ecfdf5] text-[#047857]"
+                                  : "bg-[#fffbeb] text-[#b45309]"
+                              }`}
+                            >
+                              {app.screening_score}%
+                            </span>
+                          )}
+                      </div>
+                      <p className="truncate text-[11px] text-[#64748b]">
+                        {job?.title || "Vaga"} &bull;{" "}
+                        <span className="font-mono">{app.protocol}</span>
                       </p>
-                      {app.screening_score !== null &&
-                        app.screening_score !== undefined && (
-                          <span
-                            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                              app.knockout_passed
-                                ? "bg-[#ecfdf5] text-[#047857]"
-                                : "bg-[#fffbeb] text-[#b45309]"
-                            }`}
-                          >
-                            <Sparkles className="h-2.5 w-2.5" />
-                            {app.screening_score}%
-                          </span>
-                        )}
                     </div>
-                    <p className="truncate text-[11px] text-[#64748b]">
-                      {job?.title || "Vaga"} &bull;{" "}
-                      <span className="font-mono">{app.protocol}</span>
-                    </p>
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: stage?.badgeBg,
+                          color: stage?.badgeFg,
+                        }}
+                      >
+                        {stage?.shortLabel}
+                      </span>
+                      <span className="font-mono text-[11px] text-[#94a3b8]">
+                        {formatDateBR(app.created_at)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                      style={{
-                        backgroundColor: stage?.badgeBg,
-                        color: stage?.badgeFg,
-                      }}
-                    >
-                      {stage?.shortLabel}
-                    </span>
-                    <span className="font-mono text-[11px] text-[#94a3b8]">
-                      {formatDateBR(app.created_at)}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>

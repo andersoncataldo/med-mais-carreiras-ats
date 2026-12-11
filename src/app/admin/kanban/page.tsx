@@ -35,11 +35,13 @@ export default async function AdminKanbanPage({
         offer:job_offers ( * )
       `
       )
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      .limit(300),
     supabase
       .from("jobs")
       .select("id, title, department:departments(name)")
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      .limit(300),
     supabase
       .from("company_settings")
       .select("whatsapp_templates, default_benefits")

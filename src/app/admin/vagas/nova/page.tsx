@@ -8,11 +8,18 @@ export const dynamic = "force-dynamic";
 
 export default async function NewJobPage() {
   const supabase = await createClient();
-  const { data } = await supabase
-    .from("departments")
-    .select("id, name, slug, is_active")
-    .eq("is_active", true)
-    .order("sort_order", { ascending: true });
+  const [deptsRes, settingsRes] = await Promise.all([
+    supabase
+      .from("departments")
+      .select("id, name, slug, is_active")
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true }),
+    supabase
+      .from("company_settings")
+      .select("default_benefits, primary_city")
+      .eq("id", 1)
+      .maybeSingle(),
+  ]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -29,7 +36,10 @@ export default async function NewJobPage() {
         </h1>
       </div>
 
-      <JobForm departments={(data || []) as Department[]} />
+      <JobForm
+        departments={(deptsRes.data || []) as Department[]}
+        defaultBenefits={settingsRes.data?.default_benefits || ""}
+      />
     </div>
   );
 }

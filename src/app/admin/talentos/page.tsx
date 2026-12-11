@@ -1,8 +1,11 @@
+import { Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { brand } from "@/lib/brand";
 import {
   TalentBankClient,
   type TalentRow,
 } from "@/components/admin/talent-bank-client";
+import { unwrapOne } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -18,11 +21,13 @@ export default async function AdminTalentsPage() {
         id,
         protocol,
         stage,
+        job_id,
         job:jobs ( title )
       )
     `
     )
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .limit(300);
 
   const talents: TalentRow[] = (data || []).map((row) => ({
     ...row,
@@ -31,24 +36,29 @@ export default async function AdminTalentsPage() {
         id: string;
         protocol: string;
         stage: TalentRow["applications"][number]["stage"];
+        job_id: string;
         job: { title: string } | { title: string }[] | null;
       }) => ({
         ...a,
-        job: Array.isArray(a.job) ? a.job[0] || null : a.job,
+        job: unwrapOne(a.job),
       })
     ),
   }));
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="space-y-5">
       <div>
-        <p className="enterprise-eyebrow">Base Unificada de Perfis</p>
-        <h1 className="enterprise-page-title mt-1 text-2xl sm:text-3xl">
+        <p className="enterprise-page-badge">
+          <Users className="h-3.5 w-3.5" />
+          BASE UNIFICADA &bull; {brand.companyName.toUpperCase()}
+        </p>
+        <h1 className="enterprise-page-title mt-1 text-[clamp(1.5rem,2.5vw,2rem)]">
           Banco de Talentos
         </h1>
-        <p className="mt-1 text-xs text-[#64748b]">
-          Pesquise todos os candidatos que já se inscreveram na Med Mais Saúde,
-          com controle de retenção LGPD e contato rápido por WhatsApp.
+        <p className="enterprise-page-subtitle">
+          Pesquise todos os candidatos que já se inscreveram na{" "}
+          {brand.companyName}, filtre por etapa ou estado e acesse currículos
+          com controle LGPD.
         </p>
       </div>
 

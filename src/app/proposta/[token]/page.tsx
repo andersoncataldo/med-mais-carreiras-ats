@@ -27,6 +27,8 @@ import {
 } from "@/lib/types";
 import { brand } from "@/lib/brand";
 import { formatCurrencyBRL, formatDateBR } from "@/lib/utils";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Toast, type ToastMessage } from "@/components/ui/toast";
 
 interface PublicOfferPayload {
   id: string;
@@ -68,6 +70,13 @@ export default function OfferLetterPage({
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  function showToast(type: ToastMessage["type"], text: string) {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4500);
+  }
 
   useEffect(() => {
     fetch(`/api/public/offers/${encodeURIComponent(token)}`)
@@ -124,23 +133,44 @@ export default function OfferLetterPage({
               }
             : prev
         );
+        showToast(
+          "success",
+          action === "accept"
+            ? "Proposta aceita com sucesso!"
+            : "Resposta registrada."
+        );
+      } else {
+        showToast("error", data.error || "Não foi possível registrar resposta.");
       }
+    } catch {
+      showToast("error", "Erro de conexão. Tente novamente.");
     } finally {
       setSubmitting(false);
+      setConfirmDeclineOpen(false);
     }
   }
 
   async function toggleChecklist(itemId: string) {
     if (!offer) return;
-    const updated = offer.onboarding_checklist.map((item) =>
+    const prevChecklist = offer.onboarding_checklist;
+    const updated = prevChecklist.map((item) =>
       item.id === itemId ? { ...item, done: !item.done } : item
     );
     setOffer({ ...offer, onboarding_checklist: updated });
-    await fetch(`/api/public/offers/${token}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "checklist", checklist: updated }),
-    });
+    try {
+      const res = await fetch(`/api/public/offers/${token}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "checklist", checklist: updated }),
+      });
+      if (!res.ok) {
+        setOffer({ ...offer, onboarding_checklist: prevChecklist });
+        showToast("error", "Não foi possível salvar o checklist.");
+      }
+    } catch {
+      setOffer({ ...offer, onboarding_checklist: prevChecklist });
+      showToast("error", "Erro de conexão ao salvar checklist.");
+    }
   }
 
   const completedDocs =
@@ -201,14 +231,18 @@ export default function OfferLetterPage({
                         ? "badge-success"
                         : offer.status === "declined"
                           ? "badge-danger"
-                          : "badge-info"
+                          : offer.status === "expired"
+                            ? "badge-warning"
+                            : "badge-info"
                     }`}
                   >
                     {offer.status === "accepted"
                       ? "Proposta Aceita"
                       : offer.status === "declined"
                         ? "Proposta Declinada"
-                        : "Aguardando Seu Aceite"}
+                        : offer.status === "expired"
+                          ? "Proposta Expirada"
+                          : "Aguardando Seu Aceite"}
                   </span>
                 </div>
 
@@ -315,13 +349,21 @@ export default function OfferLetterPage({
                       <button
                         type="button"
                         disabled={submitting}
-                        onClick={() => handleRespond("decline")}
+                        onClick={() => setConfirmDeclineOpen(true)}
                         className="btn-danger-outline justify-center px-4 py-2.5"
                       >
                         <XCircle className="h-4 w-4" />
                         Declinar Proposta
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {offer.status === "expired" && (
+                  <div className="mt-6 rounded-lg border border-[#fde68a] bg-[#fffbeb] p-4 text-xs text-[#92400e]">
+                    O prazo de resposta desta carta proposta expirou em{" "}
+                    <strong>{formatDateBR(offer.expires_at)}</strong>. Caso
+                    ainda tenha interesse, entre em contato com a equipe de RH.
                   </div>
                 )}
 
@@ -421,6 +463,16 @@ export default function OfferLetterPage({
       </main>
 
       <BrandFooter />
+      <ConfirmDialog
+        open={confirmDeclineOpen}
+        title="Confirmar recusa da proposta"
+        description="Tem certeza de que deseja declinar esta Carta Proposta Oficial? A equipe de RH será notificada imediatamente."
+        confirmLabel="Confirmar recusa"
+        loading={submitting}
+        onConfirm={() => handleRespond("decline")}
+        onCancel={() => setConfirmDeclineOpen(false)}
+      />
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

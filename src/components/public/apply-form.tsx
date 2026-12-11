@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import type { JobQuestion } from "@/lib/types";
 import { brand } from "@/lib/brand";
+import { UF_OPTIONS } from "@/lib/constants";
 
 interface ApplyFormProps {
   jobId: string;
@@ -23,13 +25,8 @@ interface ApplyFormProps {
   questions: JobQuestion[];
 }
 
-const UF_OPTIONS = [
-  "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS",
-  "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC",
-  "SP", "SE", "TO",
-];
-
 export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
+  const pathname = usePathname();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -148,7 +145,7 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
     return (
       <div className="card-enterprise p-6 sm:p-7">
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#ecfdf5] text-[#059669]">
+          <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#ecfdf5] text-[#059669]">
             <CheckCircle2 className="h-8 w-8" />
           </div>
           <p className="enterprise-eyebrow mt-4 text-[#059669]">
@@ -198,8 +195,7 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
   }
 
   if (brand.requireCandidateLogin && authChecked && !signedInUser) {
-    const nextPath =
-      typeof window !== "undefined" ? window.location.pathname : "/";
+    const nextPath = pathname || "/";
     return (
       <div className="card-enterprise p-6 text-center space-y-3">
         <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-[#eef2ff] text-[#2f3e68]">

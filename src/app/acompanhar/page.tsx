@@ -24,6 +24,7 @@ import {
   STAGE_MAP,
   type ApplicationStage,
 } from "@/lib/types";
+import { brand } from "@/lib/brand";
 import { formatDateBR, formatDateTimeBR } from "@/lib/utils";
 
 interface TrackResult {
@@ -70,8 +71,10 @@ const PROGRESS_STAGES: ApplicationStage[] = [
 
 function TrackContent() {
   const searchParams = useSearchParams();
-  const [protocol, setProtocol] = useState(searchParams.get("protocolo") || "");
-  const [email, setEmail] = useState(searchParams.get("email") || "");
+  const initialProtocol = (searchParams.get("protocolo") || "").toUpperCase();
+  const initialEmail = searchParams.get("email") || "";
+  const [protocol, setProtocol] = useState(initialProtocol);
+  const [email, setEmail] = useState(initialEmail);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TrackResult | null>(null);
@@ -98,14 +101,29 @@ function TrackContent() {
   }
 
   useEffect(() => {
-    const p = searchParams.get("protocolo");
-    const e = searchParams.get("email");
-    if (p && e) {
-      setProtocol(p.toUpperCase());
-      setEmail(e);
-      runLookup(p, e);
-    }
-  }, [searchParams]);
+    if (!initialProtocol || !initialEmail) return;
+    let cancelled = false;
+    fetch(
+      `/api/public/track?protocol=${encodeURIComponent(initialProtocol)}&email=${encodeURIComponent(initialEmail)}`
+    )
+      .then(async (res) => {
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok) {
+          setResult(null);
+          setError(data.error || "Não foi possível consultar sua candidatura.");
+        } else {
+          setError(null);
+          setResult(data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("Erro de conexão ao consultar protocolo.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialProtocol, initialEmail]);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -360,7 +378,7 @@ function TrackContent() {
           {result.otherApplications.length > 0 && (
             <div className="card-enterprise p-5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#2f3e68]">
-                Suas outras candidaturas na Med Mais Saúde
+                Suas outras candidaturas na {brand.companyName}
               </p>
               <div className="mt-3 divide-y divide-[#f1f5f9]">
                 {result.otherApplications.map((other) => {

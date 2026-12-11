@@ -31,7 +31,11 @@ export function Toast({
         : Info;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 max-w-sm animate-in fade-in slide-in-from-bottom-2">
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-5 right-5 z-50 max-w-sm"
+    >
       <div
         className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-xs font-semibold shadow-lg ${styles}`}
       >

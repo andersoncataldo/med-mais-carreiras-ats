@@ -18,6 +18,7 @@ import {
   type JobStatus,
   type WorkModel,
 } from "@/lib/types";
+import { UF_OPTIONS } from "@/lib/constants";
 
 interface QuestionDraft {
   question_text: string;
@@ -30,9 +31,14 @@ interface QuestionDraft {
 interface JobFormProps {
   departments: Department[];
   initialJob?: Job | null;
+  defaultBenefits?: string;
 }
 
-export function JobForm({ departments, initialJob }: JobFormProps) {
+export function JobForm({
+  departments,
+  initialJob,
+  defaultBenefits = "",
+}: JobFormProps) {
   const router = useRouter();
   const isEditing = Boolean(initialJob);
 
@@ -77,7 +83,12 @@ export function JobForm({ departments, initialJob }: JobFormProps) {
   const [differentials, setDifferentials] = useState(
     initialJob?.differentials || ""
   );
-  const [benefits, setBenefits] = useState(initialJob?.benefits || "");
+  const [benefits, setBenefits] = useState(
+    initialJob?.benefits || (!isEditing ? defaultBenefits : "")
+  );
+  const [closesAt, setClosesAt] = useState(
+    initialJob?.closes_at ? initialJob.closes_at.slice(0, 10) : ""
+  );
 
   const [questions, setQuestions] = useState<QuestionDraft[]>(
     (initialJob?.questions || []).map((q) => ({
@@ -133,6 +144,7 @@ export function JobForm({ departments, initialJob }: JobFormProps) {
         salary_max: salaryMax ? Number(salaryMax) : null,
         show_salary: showSalary,
         is_pcd_affirmative: isPcd,
+        closes_at: closesAt || null,
         status,
         summary,
         description,
@@ -244,15 +256,19 @@ export function JobForm({ departments, initialJob }: JobFormProps) {
             <label className="form-label" htmlFor="job-uf">
               UF <span className="text-[#be123c]">*</span>
             </label>
-            <input
+            <select
               id="job-uf"
-              type="text"
-              maxLength={2}
               required
               value={locationState}
-              onChange={(e) => setLocationState(e.target.value.toUpperCase())}
-              className="form-input uppercase"
-            />
+              onChange={(e) => setLocationState(e.target.value)}
+              className="form-input"
+            >
+              {UF_OPTIONS.map((uf) => (
+                <option key={uf} value={uf}>
+                  {uf}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -359,25 +375,39 @@ export function JobForm({ departments, initialJob }: JobFormProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-6 pt-1">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#334155]">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4 items-center">
+          <div>
+            <label className="form-label" htmlFor="job-closes">
+              Prazo de encerramento (opcional)
+            </label>
             <input
-              type="checkbox"
-              checked={showSalary}
-              onChange={(e) => setShowSalary(e.target.checked)}
-              className="h-4 w-4 rounded border-[#cbd5e1] text-[#2f3e68]"
+              id="job-closes"
+              type="date"
+              value={closesAt}
+              onChange={(e) => setClosesAt(e.target.value)}
+              className="form-input"
             />
-            Exibir faixa salarial no portal público
-          </label>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#334155]">
-            <input
-              type="checkbox"
-              checked={isPcd}
-              onChange={(e) => setIsPcd(e.target.checked)}
-              className="h-4 w-4 rounded border-[#cbd5e1] text-[#2f3e68]"
-            />
-            Destacar como vaga também para PcD
-          </label>
+          </div>
+          <div className="sm:col-span-3 flex flex-wrap gap-6 pt-4">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#334155]">
+              <input
+                type="checkbox"
+                checked={showSalary}
+                onChange={(e) => setShowSalary(e.target.checked)}
+                className="h-4 w-4 rounded border-[#cbd5e1] text-[#2f3e68]"
+              />
+              Exibir faixa salarial no portal público
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#334155]">
+              <input
+                type="checkbox"
+                checked={isPcd}
+                onChange={(e) => setIsPcd(e.target.checked)}
+                className="h-4 w-4 rounded border-[#cbd5e1] text-[#2f3e68]"
+              />
+              Destacar como vaga também para PcD
+            </label>
+          </div>
         </div>
       </div>
 
