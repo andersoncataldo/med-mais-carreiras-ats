@@ -27,6 +27,8 @@ import {
   type StaffRole,
 } from "@/lib/types";
 import { brand } from "@/lib/brand";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Toast, type ToastMessage } from "@/components/ui/toast";
 
 interface JobsTableClientProps {
   initialJobs: Job[];
@@ -50,6 +52,13 @@ export function JobsTableClient({
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Job | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  function showToast(type: ToastMessage["type"], text: string) {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4000);
+  }
 
   // Modal QR Code + UTM
   const [qrJob, setQrJob] = useState<Job | null>(null);
@@ -97,6 +106,7 @@ export function JobsTableClient({
       const data = await res.json();
       if (res.ok && data.job) {
         setJobs((prev) => [data.job, ...prev]);
+        showToast("success", `Vaga duplicada como rascunho: ${data.job.title}`);
         router.refresh();
       }
     } finally {
@@ -104,21 +114,23 @@ export function JobsTableClient({
     }
   }
 
-  async function handleDelete(jobId: string, title: string) {
-    if (
-      !confirm(`Excluir permanentemente a vaga "${title}" e suas candidaturas?`)
-    ) {
-      return;
-    }
+  async function confirmDeleteJob() {
+    if (!deleteTarget) return;
+    const jobId = deleteTarget.id;
+    const title = deleteTarget.title;
     setBusyId(jobId);
     try {
       const res = await fetch(`/api/admin/jobs/${jobId}`, { method: "DELETE" });
       if (res.ok) {
         setJobs((prev) => prev.filter((j) => j.id !== jobId));
+        showToast("success", `Vaga "${title}" excluída.`);
         router.refresh();
+      } else {
+        showToast("error", "Não foi possível excluir a vaga.");
       }
     } finally {
       setBusyId(null);
+      setDeleteTarget(null);
     }
   }
 
@@ -322,7 +334,7 @@ export function JobsTableClient({
                           <button
                             type="button"
                             disabled={busyId === job.id}
-                            onClick={() => handleDelete(job.id, job.title)}
+                            onClick={() => setDeleteTarget(job)}
                             title="Excluir vaga (Admin)"
                             className="rounded-md border border-[#e2e8f0] p-1.5 text-[#be123c] hover:bg-[#fff1f2] cursor-pointer"
                           >
@@ -352,7 +364,7 @@ export function JobsTableClient({
       {/* Modal QR Code + Links UTM Rastreáveis */}
       {qrJob && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1427]/50 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-md rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-lg border border-[#e2e8f0] bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="enterprise-page-badge">
@@ -439,6 +451,17 @@ export function JobsTableClient({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Excluir vaga permanentemente"
+        description={`A vaga "${deleteTarget?.title || ""}" e todas as candidaturas vinculadas serão removidas. Se quiser apenas encerrar o recebimento, altere o status para Encerrada.`}
+        confirmLabel="Excluir vaga"
+        loading={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        onConfirm={confirmDeleteJob}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

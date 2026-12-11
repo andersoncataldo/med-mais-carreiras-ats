@@ -3,9 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   Building2,
-  CheckCircle2,
   Download,
   FileSearch,
   Loader2,
@@ -17,6 +15,8 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Toast, type ToastMessage } from "@/components/ui/toast";
 import type {
   AuditLog,
   Department,
@@ -58,9 +58,12 @@ export function AdministrationClient({
   const [lgpdRequests, setLgpdRequests] = useState(initialLgpd);
   const [logs] = useState(initialLogs);
 
-  const [feedback, setFeedback] = useState<{
-    type: "success" | "error";
-    text: string;
+  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
   } | null>(null);
 
   // Novo Usuário
@@ -193,8 +196,7 @@ export function AdministrationClient({
     }
   }
 
-  async function handleDeleteDept(dept: Department) {
-    if (!confirm(`Excluir a área "${dept.name}"?`)) return;
+  async function executeDeleteDept(dept: Department) {
     setBusyId(dept.id);
     try {
       const res = await fetch(`/api/admin/departments/${dept.id}`, {
@@ -209,7 +211,18 @@ export function AdministrationClient({
       notify("success", `Área "${dept.name}" removida.`);
     } finally {
       setBusyId(null);
+      setConfirmState(null);
     }
+  }
+
+  function handleDeleteDept(dept: Department) {
+    setConfirmState({
+      title: `Excluir área "${dept.name}"`,
+      description:
+        "Esta área não possui vagas vinculadas e será removida da lista de departamentos.",
+      confirmLabel: "Excluir área",
+      onConfirm: () => executeDeleteDept(dept),
+    });
   }
 
   async function handleExportLgpd(req: LgpdRequest) {
@@ -236,18 +249,10 @@ export function AdministrationClient({
     }
   }
 
-  async function handleProcessLgpd(
+  async function executeProcessLgpd(
     req: LgpdRequest,
     action: "anonymize" | "complete"
   ) {
-    if (
-      action === "anonymize" &&
-      !confirm(
-        `Anonimizar definitivamente os dados pessoais e remover o currículo PDF de ${req.candidate_email}? Essa ação não pode ser desfeita.`
-      )
-    ) {
-      return;
-    }
     setBusyId(req.id);
     try {
       const res = await fetch(`/api/admin/lgpd/${req.id}`, {
@@ -276,7 +281,24 @@ export function AdministrationClient({
       router.refresh();
     } finally {
       setBusyId(null);
+      setConfirmState(null);
     }
+  }
+
+  function handleProcessLgpd(
+    req: LgpdRequest,
+    action: "anonymize" | "complete"
+  ) {
+    if (action === "anonymize") {
+      setConfirmState({
+        title: "Anonimizar dados do titular (LGPD)",
+        description: `Os dados pessoais e o currículo PDF de ${req.candidate_email} serão anonimizados/removidos permanentemente, mantendo apenas as estatísticas agregadas do funil. Essa ação não pode ser desfeita.`,
+        confirmLabel: "Anonimizar agora",
+        onConfirm: () => executeProcessLgpd(req, "anonymize"),
+      });
+      return;
+    }
+    executeProcessLgpd(req, "complete");
   }
 
   const filteredUsers = users.filter((u) => {
@@ -309,24 +331,6 @@ export function AdministrationClient({
 
   return (
     <div className="space-y-5">
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          className={`flex items-center gap-2 rounded-lg border px-4 py-3 text-xs font-semibold ${
-            feedback.type === "success"
-              ? "border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]"
-              : "border-[#fecdd3] bg-[#fff1f2] text-[#be123c]"
-          }`}
-        >
-          {feedback.type === "success" ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircle className="h-4 w-4 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
       {/* Abas horizontais idênticas à Central (.ds-abas) */}
       <div className="ds-abas" role="tablist">
         <button
@@ -886,6 +890,19 @@ export function AdministrationClient({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ""}
+        description={confirmState?.description || ""}
+        confirmLabel={confirmState?.confirmLabel || "Confirmar"}
+        loading={busyId !== null}
+        onConfirm={() => {
+          confirmState?.onConfirm();
+        }}
+        onCancel={() => setConfirmState(null)}
+      />
+
+      <Toast toast={feedback} onClose={() => setFeedback(null)} />
     </div>
   );
 }

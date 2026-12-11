@@ -31,7 +31,6 @@ import {
   Phone,
   Search,
   Send,
-  Sparkles,
   Star,
   User,
   X,
@@ -729,32 +728,9 @@ export function KanbanBoard({
                         </p>
 
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {app.screening_score !== null &&
-                            app.screening_score !== undefined && (
-                              <span
-                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                                  app.knockout_passed !== false
-                                    ? "bg-[#ecfdf5] text-[#047857]"
-                                    : "bg-[#fffbeb] text-[#b45309]"
-                                }`}
-                              >
-                                {app.knockout_passed !== false ? (
-                                  <Sparkles className="h-2.5 w-2.5" />
-                                ) : (
-                                  <AlertTriangle className="h-2.5 w-2.5" />
-                                )}
-                                {app.screening_score}%
-                              </span>
-                            )}
-                          {scAvg && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-[#f5f3ff] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#6d28d9]">
-                              <ClipboardCheck className="h-2.5 w-2.5" />
-                              {scAvg}/5
-                            </span>
-                          )}
-                          {app.offer && (
+                          {app.offer ? (
                             <span
-                              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                 app.offer.status === "accepted"
                                   ? "bg-[#d1fae5] text-[#065f46]"
                                   : "bg-[#f0f9ff] text-[#0369a1]"
@@ -762,15 +738,24 @@ export function KanbanBoard({
                             >
                               <FileCheck2 className="h-2.5 w-2.5" />
                               {app.offer.status === "accepted"
-                                ? "Aceita"
-                                : "Proposta"}
+                                ? "Proposta aceita"
+                                : "Proposta enviada"}
                             </span>
-                          )}
-                          {app.utm_source && app.utm_source !== "portal" && (
-                            <span className="rounded bg-[#f0f9ff] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0369a1]">
-                              {app.utm_source}
+                          ) : app.knockout_passed === false ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#fffbeb] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#b45309]">
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              Requisito {app.screening_score ?? 0}%
                             </span>
-                          )}
+                          ) : scAvg ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#f1f5f9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#334155]">
+                              Scorecard {scAvg}/5
+                            </span>
+                          ) : app.screening_score !== null &&
+                            app.screening_score !== undefined ? (
+                            <span className="rounded bg-[#ecfdf5] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#047857]">
+                              Aderência {app.screening_score}%
+                            </span>
+                          ) : null}
                         </div>
 
                         <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#64748b]">
@@ -1899,14 +1884,14 @@ export function KanbanBoard({
                     </div>
                   </form>
 
-                  {/* BLOCO B: ENCERRAMENTO / REPROVAÇÃO HUMANIZADA (ANTI-GHOSTING) */}
+                  {/* BLOCO B: ENCERRAMENTO / REPROVAÇÃO COM FEEDBACK */}
                   <form
                     onSubmit={handleFinalizeRejection}
-                    className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-4 space-y-3.5"
+                    className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] p-4 space-y-3.5"
                   >
                     <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#be123c]">
                       <HeartHandshake className="h-4 w-4" />
-                      2. Encerrar com Retorno Humanizado (Zero Ghosting)
+                      2. Encerrar candidatura com retorno ao candidato
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
