@@ -1,0 +1,29 @@
+<!-- Placeholder SVG inspirado no emblema da Central Grupo Mais / Distribuidora Mais Saúde.
+     Substitua este arquivo (ou ajuste NEXT_PUBLIC_COMPANY_LOGO_PATH no .env.local) pela logo oficial em PNG/SVG quando desejar. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Med Mais Saúde">
+  <defs>
+    <clipPath id="emblem-circle">
+      <circle cx="64" cy="64" r="58" />
+    </clipPath>
+    <linearGradient id="navy-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0b2861" />
+      <stop offset="55%" stop-color="#113c8a" />
+      <stop offset="100%" stop-color="#0d2f70" />
+    </linearGradient>
+    <linearGradient id="olive-m" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7fa31d" />
+      <stop offset="55%" stop-color="#6b8f19" />
+      <stop offset="100%" stop-color="#587a14" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#emblem-circle)">
+    <circle cx="64" cy="64" r="58" fill="url(#navy-bg)" />
+    <!-- Monograma M estilizado em verde oliva -->
+    <path
+      d="M 4 24 L 22 24 L 64 62 L 106 24 L 124 24 L 124 122 L 92 122 L 92 60 L 64 85 L 36 60 L 36 122 L 4 122 Z"
+      fill="url(#olive-m)"
+    />
+  </g>
+  <circle cx="64" cy="64" r="57.5" fill="none" stroke="#1e3a5f" stroke-opacity="0.18" stroke-width="1" />
+</svg>

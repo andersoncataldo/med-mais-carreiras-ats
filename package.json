@@ -1,0 +1,45 @@
+{
+  "name": "med-mais-carreiras",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plataforma open source de vagas e ATS (Applicant Tracking System) — Med Mais Saúde Ltda",
+  "scripts": {
+    "dev": "next dev --turbopack",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "db:start": "supabase start",
+    "db:stop": "supabase stop",
+    "db:reset": "supabase db reset",
+    "db:status": "supabase status"
+  },
+  "dependencies": {
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.120.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.89.0",
+    "next": "16.5.1",
+    "nodemailer": "10.6.6",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.15.3",
+    "@types/nodemailer": "8.0.2",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "eslint": "9.26.0",
+    "eslint-config-next": "16.5.1",
+    "postcss": "8.5.3",
+    "supabase": "3.6.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.8.3"
+  }
+}
