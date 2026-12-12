@@ -77,12 +77,18 @@ src/
     ├── audit.ts                        # Registro padronizado em audit_logs
     └── supabase/                       # Clientes browser, server SSR e admin (service role)
 
+    └── rag/
+        ├── pdf-extract.ts              # Extração segura de texto de PDFs (FlateDecode + anti-zip-bomb)
+        ├── engine.ts                   # Motor Hybrid RAG PT-BR (taxonomia saúde, chunker, afinidade, copiloto)
+        └── gemini-provider.ts          # Integração opcional @google/genai (Gemini 4 Hydrogen + Embedding 001)
+
 supabase/
 ├── migrations/
 │   ├── 20261210000001_initial_schema.sql         # Tabelas base, enums, RLS e bucket resumes
 │   ├── 20261210000002_enterprise_features.sql    # Scorecards, entrevistas, company_settings, audit_logs
 │   ├── 20261210000003_offers_feedback_talentpool.sql # Propostas digitais, feedback e auth_user_id do candidato
-│   └── 20261211000001_performance_indexes.sql    # Índices compostos para escala de queries
+│   ├── 20261211000001_performance_indexes.sql    # Índices compostos para escala de queries
+│   └── 20261212000001_rag_hybrid_search_and_sla.sql # pgvector HNSW, FTS PT-BR, RPC RRF e SLA por etapa
 ├── bootstrap-prod.sql                  # Carga inicial limpa de produção (13 áreas + settings)
 └── seed.sql                            # Massa de demonstração local
 ```
@@ -125,7 +131,15 @@ supabase/
 
 ---
 
-## 5. Escalabilidade e Próxima Evolução
+## 5. Motor Hybrid RAG & Governança de IA (LGPD Art. 20)
+
+- **Extração & Indexação (`src/lib/rag/pdf-extract.ts` + `Migration v5`)**: extrai texto de currículos PDF no servidor sem binários nativos (protegido contra zip-bombs e PDFs escaneados), alimenta o `tsvector` em português (`extensions.unaccent` + índice GIN) e, quando `GEMINI_API_KEY` está configurada, gera vetores `768d` via `gemini-embedding-001` armazenados em `pgvector` com índice **HNSW cosine**.
+- **Busca Semântica Híbrida (`public.hybrid_search_talents`)**: função RPC com `SECURITY INVOKER` (respeitando integralmente o RLS) que combina Full-Text Search PT-BR e similaridade vetorial via **Reciprocal Rank Fusion (RRF)**, somada à expansão de sinônimos do domínio de distribuidora de saúde (ANVISA, WMS, FEFO, RCA, WinThor, ERP).
+- **Decisão Sempre Humana**: o Copiloto RAG nunca reprova ou aprova candidatos automaticamente; todas as pontuações exibem citações literais das evidências recuperadas (`[perfil]`, `[curriculo]`, `[triagem]`, `[localizacao]`) e são registradas em `audit_logs`.
+
+---
+
+## 6. Escalabilidade e Próxima Evolução
 
 - **Índices compostos** (`Migration v4`) cobrem filtros críticos de vagas publicadas, funil do Kanban, consultas por candidato e vencimento LGPD.
 - **Healthcheck dedicado (`/api/health`)** valida conectividade real com o banco de dados e informa latência em milissegundos, integrado ao `HEALTHCHECK` do `Dockerfile`.
