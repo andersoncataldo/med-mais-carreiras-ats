@@ -13,11 +13,10 @@ export default async function AdminKanbanPage({
   const { vaga } = await searchParams;
   const supabase = await createClient();
 
-  const [appsRes, jobsRes, settingsRes] = await Promise.all([
-    supabase
-      .from("applications")
-      .select(
-        `
+  let appsQuery = supabase
+    .from("applications")
+    .select(
+      `
         *,
         job:jobs (
           id,
@@ -34,9 +33,16 @@ export default async function AdminKanbanPage({
         interviews:interviews ( * ),
         offer:job_offers ( * )
       `
-      )
-      .order("created_at", { ascending: false })
-      .limit(300),
+    )
+    .order("created_at", { ascending: false })
+    .limit(300);
+
+  if (vaga && vaga !== "all") {
+    appsQuery = appsQuery.eq("job_id", vaga);
+  }
+
+  const [appsRes, jobsRes, settingsRes] = await Promise.all([
+    appsQuery,
     supabase
       .from("jobs")
       .select("id, title, department:departments(name)")

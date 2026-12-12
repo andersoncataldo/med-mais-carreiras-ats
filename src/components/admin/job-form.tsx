@@ -7,6 +7,7 @@ import {
   Loader2,
   Plus,
   Save,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -23,6 +24,7 @@ import { UF_OPTIONS } from "@/lib/constants";
 interface QuestionDraft {
   question_text: string;
   question_type: "text" | "yes_no" | "select";
+  options?: string[] | null;
   is_required: boolean;
   is_knockout: boolean;
   expected_answer: string;
@@ -94,6 +96,7 @@ export function JobForm({
     (initialJob?.questions || []).map((q) => ({
       question_text: q.question_text,
       question_type: q.question_type,
+      options: q.options ?? null,
       is_required: q.is_required,
       is_knockout: q.is_knockout,
       expected_answer: q.expected_answer || "",
@@ -101,7 +104,73 @@ export function JobForm({
   );
 
   const [saving, setSaving] = useState(false);
+  const [copilotLoading, setCopilotLoading] = useState(false);
+  const [copilotInfo, setCopilotInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function runJobCopilot() {
+    if (title.trim().length < 3) {
+      setError("Informe primeiro o título da vaga para usar o Copiloto RAG.");
+      return;
+    }
+    setError(null);
+    setCopilotInfo(null);
+    setCopilotLoading(true);
+    try {
+      const res = await fetch("/api/admin/rag/job-copilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          department_id: departmentId,
+          work_model: workModel,
+          employment_type: employmentType,
+          location_city: locationCity,
+          location_state: locationState,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.blueprint) {
+        setError(data.error || "Não foi possível gerar o rascunho com IA.");
+        return;
+      }
+      setSummary(data.blueprint.summary);
+      setDescription(data.blueprint.description);
+      setRequirements(data.blueprint.requirements);
+      setDifferentials(data.blueprint.differentials);
+      if (
+        questions.length === 0 &&
+        Array.isArray(data.blueprint.suggestedQuestions)
+      ) {
+        setQuestions(
+          data.blueprint.suggestedQuestions.map(
+            (q: {
+              question_text: string;
+              question_type: "text" | "yes_no" | "select";
+              options?: string[];
+              is_required: boolean;
+              is_knockout: boolean;
+              expected_answer?: string;
+            }) => ({
+              question_text: q.question_text,
+              question_type: q.question_type,
+              options: q.options ?? null,
+              is_required: q.is_required,
+              is_knockout: q.is_knockout,
+              expected_answer: q.expected_answer || "",
+            })
+          )
+        );
+      }
+      setCopilotInfo(
+        `Rascunho gerado via ${data.blueprint.model}. Revise e ajuste antes de publicar.`
+      );
+    } catch {
+      setError("Erro de conexão ao acionar o Copiloto RAG.");
+    } finally {
+      setCopilotLoading(false);
+    }
+  }
 
   function addQuestion() {
     setQuestions((prev) => [
@@ -155,6 +224,10 @@ export function JobForm({
           .filter((q) => q.question_text.trim().length >= 3)
           .map((q) => ({
             ...q,
+            options:
+              q.question_type === "select" && q.options?.length
+                ? q.options
+                : null,
             expected_answer:
               q.question_type === "yes_no" ? q.expected_answer || "Sim" : null,
           })),
@@ -413,9 +486,30 @@ export function JobForm({
 
       {/* Descrição e Requisitos */}
       <div className="card-enterprise p-6 space-y-4">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#2f3e68]">
-          Descrição Completa
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#2f3e68]">
+            Descrição Completa
+          </h2>
+          <button
+            type="button"
+            onClick={runJobCopilot}
+            disabled={copilotLoading}
+            className="btn-secondary min-h-8 px-3 py-1 text-xs"
+          >
+            {copilotLoading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-[#2f3e68]" />
+            )}
+            Gerar rascunho com Copiloto RAG
+          </button>
+        </div>
+
+        {copilotInfo && (
+          <div className="rounded-lg border border-[#c7d2fe] bg-[#eef2ff] px-3 py-2 text-xs text-[#2f3e68]">
+            {copilotInfo}
+          </div>
+        )}
 
         <div>
           <label className="form-label" htmlFor="job-summary">
@@ -556,14 +650,41 @@ export function JobForm({
                     value={q.question_type}
                     onChange={(e) =>
                       updateQuestion(idx, {
-                        question_type: e.target.value as "text" | "yes_no",
+                        question_type: e.target.value as
+                          | "text"
+                          | "yes_no"
+                          | "select",
+                        options:
+                          e.target.value === "select"
+                            ? q.options?.length
+                              ? q.options
+                              : ["Opção 1", "Opção 2"]
+                            : null,
                       })
                     }
                     className="rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1.5 font-semibold text-[#334155]"
                   >
                     <option value="yes_no">Sim / Não</option>
                     <option value="text">Texto livre</option>
+                    <option value="select">Lista de opções</option>
                   </select>
+
+                  {q.question_type === "select" && (
+                    <input
+                      type="text"
+                      value={(q.options || []).join(", ")}
+                      onChange={(e) =>
+                        updateQuestion(idx, {
+                          options: e.target.value
+                            .split(",")
+                            .map((o) => o.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      placeholder="Opções separadas por vírgula"
+                      className="form-input min-h-8 flex-1 text-xs"
+                    />
+                  )}
 
                   <label className="inline-flex items-center gap-1.5 font-semibold text-[#475569]">
                     <input

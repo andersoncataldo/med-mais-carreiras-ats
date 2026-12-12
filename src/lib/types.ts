@@ -259,6 +259,7 @@ export interface Candidate {
   resume_filename: string | null;
   lgpd_consent_at: string;
   lgpd_retention_until: string;
+  extracted_skills?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -331,6 +332,22 @@ export interface Application {
   candidate_feedback?: string | null;
   keep_in_talent_pool?: boolean;
   closed_at?: string | null;
+  stage_entered_at?: string | null;
+  ai_affinity_score?: number | null;
+  ai_analysis?: {
+    mode: "gemini_llm" | "hybrid_rag_local";
+    model: string;
+    affinityScore: number;
+    summary: string;
+    matchedSkills: string[];
+    matchedRequirements: string[];
+    gaps: string[];
+    suggestedQuestions: string[];
+    citations: Array<{ source: string; excerpt: string }>;
+    generatedAt: string;
+    governanceNote: string;
+  } | null;
+  ai_analyzed_at?: string | null;
   created_at: string;
   updated_at: string;
   job?: Pick<Job, "id" | "title" | "slug" | "location_city" | "location_state"> & {

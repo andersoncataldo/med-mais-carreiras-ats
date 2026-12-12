@@ -3,6 +3,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type DragEvent,
   type FormEvent,
@@ -31,6 +32,8 @@ import {
   Phone,
   Search,
   Send,
+  ShieldCheck,
+  Sparkles,
   Star,
   User,
   X,
@@ -51,6 +54,7 @@ import {
 import { brand } from "@/lib/brand";
 import {
   buildWhatsAppUrl,
+  computeStageAging,
   formatCurrencyBRL,
   formatDateBR,
   formatDateTimeBR,
@@ -75,6 +79,7 @@ interface KanbanBoardProps {
 
 type DrawerTab =
   | "resumo"
+  | "rag"
   | "curriculo"
   | "scorecard"
   | "entrevistas"
@@ -135,9 +140,11 @@ export function KanbanBoard({
     whatsappTemplates[0]?.id || ""
   );
 
-  // Inline PDF preview
+  // Inline PDF preview + RAG Copilot
   const [resumeUrl, setResumeUrl] = useState<string | null>(null);
   const [loadingResume, setLoadingResume] = useState(false);
+  const [analyzingRagAppId, setAnalyzingRagAppId] = useState<string | null>(null);
+  const activeAppIdRef = useRef<string | null>(null);
 
   // Email composer
   const [showEmailForm, setShowEmailForm] = useState(false);
@@ -176,7 +183,7 @@ export function KanbanBoard({
   const [savingInterview, setSavingInterview] = useState(false);
 
   // Offer Letter form (Aprovação / Proposta)
-  const [offerSalary, setOfferSalary] = useState("7500");
+  const [offerSalary, setOfferSalary] = useState("");
   const [offerType, setOfferType] = useState<EmploymentType>("clt");
   const [offerSchedule, setOfferSchedule] = useState(
     "Segunda a Sexta, das 08h às 18h"
@@ -248,19 +255,61 @@ export function KanbanBoard({
     setDrawerTab(nextTab);
     const targetApp = appOverride || selectedApp;
     const path = targetApp?.resume_path || targetApp?.candidate?.resume_path;
-    if (nextTab === "curriculo" && path) {
+    if (nextTab === "curriculo" && path && targetApp) {
+      const requestedId = targetApp.id;
       setLoadingResume(true);
       setResumeUrl(null);
       try {
         const r = await fetch(`/api/admin/resumes?path=${encodeURIComponent(path)}`);
         const data = await r.json();
+        if (activeAppIdRef.current !== requestedId) return;
         if (r.ok && data.url) setResumeUrl(data.url);
         else showToast("error", data.error || "Não foi possível carregar o PDF.");
       } catch {
-        showToast("error", "Erro ao carregar currículo.");
+        if (activeAppIdRef.current === requestedId) {
+          showToast("error", "Erro ao carregar currículo.");
+        }
       } finally {
-        setLoadingResume(false);
+        if (activeAppIdRef.current === requestedId) {
+          setLoadingResume(false);
+        }
       }
+    }
+  }
+
+  async function handleRunRagAnalysis() {
+    if (!selectedApp) return;
+    const targetId = selectedApp.id;
+    setAnalyzingRagAppId(targetId);
+    try {
+      const res = await fetch(`/api/admin/applications/${targetId}/ai-analysis`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.analysis) {
+        showToast("error", data.error || "Não foi possível executar a análise RAG.");
+        return;
+      }
+      setApplications((prev) =>
+        prev.map((a) =>
+          a.id === targetId
+            ? {
+                ...a,
+                ai_affinity_score: data.analysis.affinityScore,
+                ai_analysis: data.analysis,
+                ai_analyzed_at: data.analysis.generatedAt,
+              }
+            : a
+        )
+      );
+      showToast(
+        "success",
+        `Análise RAG concluída (${data.analysis.affinityScore}% de afinidade).`
+      );
+    } catch {
+      showToast("error", "Erro de conexão ao executar Copiloto RAG.");
+    } finally {
+      setAnalyzingRagAppId((cur) => (cur === targetId ? null : cur));
     }
   }
 
@@ -268,27 +317,40 @@ export function KanbanBoard({
     if (compareIds.length === 0) return;
     setBulkBusy(true);
     try {
-      const results = await Promise.all(
-        compareIds.map((id) =>
-          fetch(`/api/admin/applications/${id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ stage: targetStage }),
-          })
-        )
+      const outcomes = await Promise.all(
+        compareIds.map(async (id) => {
+          try {
+            const res = await fetch(`/api/admin/applications/${id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ stage: targetStage }),
+            });
+            return { id, ok: res.ok };
+          } catch {
+            return { id, ok: false };
+          }
+        })
       );
-      const okCount = results.filter((r) => r.ok).length;
-      if (okCount > 0) {
+      const succeededIds = outcomes.filter((o) => o.ok).map((o) => o.id);
+      const failedCount = outcomes.length - succeededIds.length;
+      if (succeededIds.length > 0) {
+        const nowIso = new Date().toISOString();
         setApplications((prev) =>
           prev.map((a) =>
-            compareIds.includes(a.id) ? { ...a, stage: targetStage } : a
+            succeededIds.includes(a.id)
+              ? { ...a, stage: targetStage, stage_entered_at: nowIso }
+              : a
           )
         );
         showToast(
-          "success",
-          `${okCount} candidato(s) movido(s) para ${STAGE_MAP[targetStage].label}.`
+          failedCount > 0 ? "info" : "success",
+          failedCount > 0
+            ? `${succeededIds.length} movido(s); ${failedCount} falhou(aram).`
+            : `${succeededIds.length} candidato(s) movido(s) para ${STAGE_MAP[targetStage].label}.`
         );
-        setCompareIds([]);
+        setCompareIds((prev) => prev.filter((id) => !succeededIds.includes(id)));
+      } else {
+        showToast("error", "Não foi possível mover os candidatos selecionados.");
       }
     } catch {
       showToast("error", "Erro ao executar movimentação em massa.");
@@ -338,6 +400,7 @@ export function KanbanBoard({
   }
 
   function openDrawer(app: Application, initialTab: DrawerTab = "resumo") {
+    activeAppIdRef.current = app.id;
     setSelectedAppId(app.id);
     setDrawerTab(initialTab);
     setResumeUrl(null);
@@ -368,6 +431,11 @@ export function KanbanBoard({
       setOfferBenefits(app.offer.benefits_summary);
       setOfferWelcome(app.offer.welcome_message || "");
     } else {
+      // Reset explícito evita vazamento de salário/regime do candidato anterior (P0)
+      setOfferSalary("");
+      setOfferType("clt");
+      setOfferSchedule("Segunda a Sexta, das 08h às 18h");
+      setOfferBenefits(defaultBenefits);
       setOfferWelcome(
         `Olá ${app.candidate?.full_name?.split(" ")[0] || ""}! Ficamos muito impressionados com seu desempenho nas entrevistas e temos o prazer de formalizar nossa proposta para você fazer parte da ${brand.companyName}.`
       );
@@ -394,20 +462,49 @@ export function KanbanBoard({
     const prevApp = applications.find((a) => a.id === appId);
     if (!prevApp || prevApp.stage === newStage) return;
 
+    const nowIso = new Date().toISOString();
     setApplications((prev) =>
-      prev.map((a) => (a.id === appId ? { ...a, stage: newStage } : a))
+      prev.map((a) =>
+        a.id === appId
+          ? { ...a, stage: newStage, stage_entered_at: nowIso }
+          : a
+      )
     );
 
-    const res = await fetch(`/api/admin/applications/${appId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stage: newStage }),
-    });
+    try {
+      const res = await fetch(`/api/admin/applications/${appId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage: newStage }),
+      });
 
-    if (!res.ok) {
+      if (!res.ok) {
+        setApplications((prev) =>
+          prev.map((a) =>
+            a.id === appId
+              ? {
+                  ...a,
+                  stage: prevApp.stage,
+                  stage_entered_at: prevApp.stage_entered_at,
+                }
+              : a
+          )
+        );
+        showToast("error", "Não foi possível mover a candidatura.");
+      }
+    } catch {
       setApplications((prev) =>
-        prev.map((a) => (a.id === appId ? { ...a, stage: prevApp.stage } : a))
+        prev.map((a) =>
+          a.id === appId
+            ? {
+                ...a,
+                stage: prevApp.stage,
+                stage_entered_at: prevApp.stage_entered_at,
+              }
+            : a
+        )
       );
+      showToast("error", "Erro de conexão ao mover candidatura.");
     }
   }
 
@@ -844,18 +941,32 @@ export function KanbanBoard({
                               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                 app.offer.status === "accepted"
                                   ? "bg-[#d1fae5] text-[#065f46]"
-                                  : "bg-[#f0f9ff] text-[#0369a1]"
+                                  : app.offer.status === "declined"
+                                    ? "bg-[#fff1f2] text-[#be123c]"
+                                    : app.offer.status === "expired"
+                                      ? "bg-[#f1f5f9] text-[#475569]"
+                                      : "bg-[#f0f9ff] text-[#0369a1]"
                               }`}
                             >
                               <FileCheck2 className="h-2.5 w-2.5" />
                               {app.offer.status === "accepted"
                                 ? "Proposta aceita"
-                                : "Proposta enviada"}
+                                : app.offer.status === "declined"
+                                  ? "Proposta recusada"
+                                  : app.offer.status === "expired"
+                                    ? "Proposta expirada"
+                                    : "Proposta enviada"}
                             </span>
                           ) : app.knockout_passed === false ? (
                             <span className="inline-flex items-center gap-1 rounded bg-[#fffbeb] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#b45309]">
                               <AlertTriangle className="h-2.5 w-2.5" />
                               Requisito {app.screening_score ?? 0}%
+                            </span>
+                          ) : app.ai_affinity_score !== null &&
+                            app.ai_affinity_score !== undefined ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#eef2ff] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2f3e68]">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              RAG {app.ai_affinity_score}%
                             </span>
                           ) : scAvg ? (
                             <span className="inline-flex items-center gap-1 rounded bg-[#f1f5f9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#334155]">
@@ -867,6 +978,27 @@ export function KanbanBoard({
                               Aderência {app.screening_score}%
                             </span>
                           ) : null}
+
+                          {(() => {
+                            const aging = computeStageAging(
+                              app.stage,
+                              app.stage_entered_at || app.created_at
+                            );
+                            if (aging.status === "ok") return null;
+                            return (
+                              <span
+                                title={`Tempo na etapa atual: ${aging.days} dia(s) (SLA ideal: ${aging.slaDays}d)`}
+                                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                  aging.status === "overdue"
+                                    ? "bg-[#fff1f2] text-[#be123c]"
+                                    : "bg-[#fffbeb] text-[#b45309]"
+                                }`}
+                              >
+                                <Clock className="h-2.5 w-2.5" />
+                                {aging.days}d
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#64748b]">
@@ -1165,6 +1297,16 @@ export function KanbanBoard({
               <button
                 type="button"
                 role="tab"
+                aria-selected={drawerTab === "rag"}
+                onClick={() => selectDrawerTab("rag")}
+                className="ds-aba !px-3"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Copiloto RAG
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={drawerTab === "curriculo"}
                 onClick={() => selectDrawerTab("curriculo")}
                 className="ds-aba !px-3"
@@ -1209,6 +1351,206 @@ export function KanbanBoard({
                 <div className="flex items-center gap-2 rounded-lg border border-[#bae6fd] bg-[#f0f9ff] px-3.5 py-2.5 text-xs font-semibold text-[#0369a1]">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>{drawerMsg}</span>
+                </div>
+              )}
+
+              {/* ABA 1B: COPILOTO RAG (TRIAGEM EXPLICÁVEL + ROTEIRO DE ENTREVISTA) */}
+              {drawerTab === "rag" && (
+                <div className="space-y-4">
+                  <div className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#2f3e68]">
+                          Copiloto RAG &amp; Afinidade Explicável
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#64748b]">
+                          Cruza requisitos da vaga com resumo, respostas de
+                          triagem e texto extraído do currículo PDF.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRunRagAnalysis}
+                        disabled={analyzingRagAppId === selectedApp.id}
+                        className="btn-primary min-h-9 px-3.5 text-xs"
+                      >
+                        {analyzingRagAppId === selectedApp.id ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Analisando...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" />
+                            {selectedApp.ai_analysis
+                              ? "Atualizar Análise RAG"
+                              : "Analisar Aderência (RAG)"}
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex items-start gap-2 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-[11px] text-[#475569]">
+                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                      <span>
+                        <strong>Governança LGPD (Art. 20):</strong> apoio
+                        consultivo baseado apenas em evidências do candidato. A
+                        decisão de avançar ou encerrar é sempre humana.
+                      </span>
+                    </div>
+                  </div>
+
+                  {selectedApp.ai_analysis ? (
+                    <div className="space-y-4">
+                      {/* Score + Resumo */}
+                      <div className="card-enterprise p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-[#64748b]">
+                            Motor: {selectedApp.ai_analysis.model}
+                          </span>
+                          <span
+                            className={`rounded-full px-3 py-1 font-mono text-xs font-bold ${
+                              selectedApp.ai_analysis.affinityScore >= 75
+                                ? "bg-[#d1fae5] text-[#065f46]"
+                                : selectedApp.ai_analysis.affinityScore >= 50
+                                  ? "bg-[#eef2ff] text-[#2f3e68]"
+                                  : "bg-[#fffbeb] text-[#b45309]"
+                            }`}
+                          >
+                            {selectedApp.ai_analysis.affinityScore}% de afinidade
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed text-[#334155]">
+                          {selectedApp.ai_analysis.summary}
+                        </p>
+                        {selectedApp.ai_analysis.matchedSkills.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {selectedApp.ai_analysis.matchedSkills.map((sk) => (
+                              <span
+                                key={sk}
+                                className="rounded bg-[#f1f5f9] px-2 py-0.5 text-[11px] font-semibold text-[#334155]"
+                              >
+                                {sk}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Requisitos Atendidos vs Lacunas */}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="rounded-lg border border-[#a7f3d0] bg-[#ecfdf5]/60 p-3.5">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                            Pontos Aderentes (
+                            {selectedApp.ai_analysis.matchedRequirements.length})
+                          </p>
+                          <ul className="mt-2 space-y-1.5 text-xs text-[#065f46]">
+                            {selectedApp.ai_analysis.matchedRequirements.length >
+                            0 ? (
+                              selectedApp.ai_analysis.matchedRequirements.map(
+                                (item, i) => (
+                                  <li key={i} className="flex items-start gap-1.5">
+                                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                    <span>{item}</span>
+                                  </li>
+                                )
+                              )
+                            ) : (
+                              <li className="text-[#475569]">
+                                Evidências textuais limitadas — validar na
+                                entrevista.
+                              </li>
+                            )}
+                          </ul>
+                        </div>
+
+                        <div className="rounded-lg border border-[#fde68a] bg-[#fffbeb]/60 p-3.5">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#b45309]">
+                            Lacunas a Investigar (
+                            {selectedApp.ai_analysis.gaps.length})
+                          </p>
+                          <ul className="mt-2 space-y-1.5 text-xs text-[#92400e]">
+                            {selectedApp.ai_analysis.gaps.length > 0 ? (
+                              selectedApp.ai_analysis.gaps.map((item, i) => (
+                                <li key={i} className="flex items-start gap-1.5">
+                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                  <span>{item}</span>
+                                </li>
+                              ))
+                            ) : (
+                              <li className="text-[#047857]">
+                                Nenhuma lacuna crítica detectada nos requisitos.
+                              </li>
+                            )}
+                          </ul>
+                        </div>
+                      </div>
+
+                      {/* Perguntas Sugeridas para a Entrevista */}
+                      <div className="card-enterprise p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#2f3e68]">
+                            Roteiro de Entrevista Personalizado
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(
+                                selectedApp.ai_analysis!.suggestedQuestions
+                                  .map((q, i) => `${i + 1}. ${q}`)
+                                  .join("\n")
+                              );
+                              showToast(
+                                "success",
+                                "Roteiro de perguntas copiado!"
+                              );
+                            }}
+                            className="btn-secondary min-h-7 px-2.5 py-1 text-[11px]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            Copiar roteiro
+                          </button>
+                        </div>
+                        <ol className="space-y-2 text-xs text-[#334155] list-decimal pl-4">
+                          {selectedApp.ai_analysis.suggestedQuestions.map(
+                            (q, i) => (
+                              <li key={i} className="leading-relaxed">
+                                {q}
+                              </li>
+                            )
+                          )}
+                        </ol>
+                      </div>
+
+                      {/* Citações / Evidências Recuperadas */}
+                      {selectedApp.ai_analysis.citations.length > 0 && (
+                        <div className="rounded-lg border border-[#e2e8f0] bg-white p-3.5 space-y-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">
+                            Evidências Recuperadas (Retrieval)
+                          </p>
+                          <div className="space-y-1.5">
+                            {selectedApp.ai_analysis.citations.map((c, i) => (
+                              <div
+                                key={i}
+                                className="rounded bg-[#f8fafc] px-2.5 py-1.5 text-[11px] text-[#475569]"
+                              >
+                                <span className="font-bold uppercase text-[#2f3e68] mr-1.5">
+                                  [{c.source}]
+                                </span>
+                                {c.excerpt}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-[#cbd5e1] p-8 text-center text-xs text-[#64748b]">
+                      Clique em <strong>Analisar Aderência (RAG)</strong> acima
+                      para extrair competências do currículo, pontuar aderência
+                      explicável e gerar perguntas sob medida para a entrevista.
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1874,14 +2216,42 @@ export function KanbanBoard({
                 <div className="space-y-6">
                   {/* Status atual da Proposta Digital (se já emitida) */}
                   {selectedApp.offer && offerPublicUrl && (
-                    <div className="rounded-xl border border-[#a7f3d0] bg-[#ecfdf5] p-4 space-y-3">
-                      <div className="flex items-center justify-between">
+                    <div
+                      className={`rounded-xl border p-4 space-y-3 ${
+                        selectedApp.offer.status === "accepted"
+                          ? "border-[#a7f3d0] bg-[#ecfdf5]"
+                          : selectedApp.offer.status === "declined"
+                            ? "border-[#fecdd3] bg-[#fff1f2]"
+                            : selectedApp.offer.status === "expired"
+                              ? "border-[#cbd5e1] bg-[#f8fafc]"
+                              : "border-[#bae6fd] bg-[#f0f9ff]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs font-bold uppercase tracking-wider text-[#047857]">
-                            Carta Proposta Digital Ativa
+                          <p
+                            className={`text-xs font-bold uppercase tracking-wider ${
+                              selectedApp.offer.status === "accepted"
+                                ? "text-[#047857]"
+                                : selectedApp.offer.status === "declined"
+                                  ? "text-[#be123c]"
+                                  : selectedApp.offer.status === "expired"
+                                    ? "text-[#475569]"
+                                    : "text-[#0369a1]"
+                            }`}
+                          >
+                            {selectedApp.offer.status === "accepted"
+                              ? "Carta Proposta Aceita"
+                              : selectedApp.offer.status === "declined"
+                                ? "Carta Proposta Recusada"
+                                : selectedApp.offer.status === "expired"
+                                  ? "Carta Proposta Expirada"
+                                  : "Carta Proposta Digital Ativa"}
                           </p>
-                          <p className="mt-0.5 text-sm font-bold text-[#065f46]">
-                            {formatCurrencyBRL(selectedApp.offer.salary_amount)}{" "}
+                          <p className="mt-0.5 text-sm font-bold text-[#0f172a]">
+                            {formatCurrencyBRL(selectedApp.offer.salary_amount, {
+                              showCents: true,
+                            })}{" "}
                             ({EMPLOYMENT_TYPE_LABELS[selectedApp.offer.employment_type]}) &bull;
                             Início {formatDateBR(selectedApp.offer.start_date)}
                           </p>
@@ -1892,16 +2262,31 @@ export function KanbanBoard({
                               ? "badge-success"
                               : selectedApp.offer.status === "declined"
                                 ? "badge-danger"
-                                : "badge-info"
+                                : selectedApp.offer.status === "expired"
+                                  ? "badge-neutral"
+                                  : "badge-info"
                           }`}
                         >
                           {selectedApp.offer.status === "accepted"
                             ? "Aceita pelo Candidato"
                             : selectedApp.offer.status === "declined"
-                              ? "Declinada"
-                              : "Aguardando Aceite"}
+                              ? "Recusada"
+                              : selectedApp.offer.status === "expired"
+                                ? "Expirada"
+                                : "Aguardando Aceite"}
                         </span>
                       </div>
+
+                      {selectedApp.offer.candidate_response_notes && (
+                        <div className="rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-xs text-[#334155]">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+                            Observação registrada pelo candidato
+                          </p>
+                          <p className="mt-1 whitespace-pre-line">
+                            {selectedApp.offer.candidate_response_notes}
+                          </p>
+                        </div>
+                      )}
 
                       {/* Progresso do Checklist Pré-Admissional */}
                       <div className="rounded-lg bg-white/80 p-3 text-xs">

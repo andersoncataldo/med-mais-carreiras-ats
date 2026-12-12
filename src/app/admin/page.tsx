@@ -21,7 +21,12 @@ import {
   STAGE_MAP,
   type ApplicationStage,
 } from "@/lib/types";
-import { formatDateBR, formatDateTimeBR, unwrapOne } from "@/lib/utils";
+import {
+  computeStageAging,
+  formatDateBR,
+  formatDateTimeBR,
+  unwrapOne,
+} from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -38,18 +43,26 @@ const CHANNEL_LABELS: Record<string, string> = {
 export default async function AdminDashboardPage() {
   const supabase = await createClient();
 
-  const [jobsRes, appsRes, candidatesCountRes, interviewsRes, offersRes] =
-    await Promise.all([
-      supabase.from("jobs").select("id, status, title").limit(200),
-      supabase
-        .from("applications")
-        .select(
-          `
+  const [
+    jobsRes,
+    appsRes,
+    candidatesCountRes,
+    interviewsRes,
+    interviewsCountRes,
+    offersRes,
+  ] = await Promise.all([
+    supabase.from("jobs").select("id, status, title").limit(200),
+    supabase
+      .from("applications")
+      .select(
+        `
           id,
           protocol,
           stage,
+          stage_entered_at,
           utm_source,
           screening_score,
+          ai_affinity_score,
           knockout_passed,
           rejection_reason,
           created_at,
@@ -57,14 +70,14 @@ export default async function AdminDashboardPage() {
           job:jobs ( id, title ),
           candidate:candidates ( id, full_name, email, city, state )
         `
-        )
-        .order("created_at", { ascending: false })
-        .limit(500),
-      supabase.from("candidates").select("id", { count: "exact", head: true }),
-      supabase
-        .from("interviews")
-        .select(
-          `
+      )
+      .order("created_at", { ascending: false })
+      .limit(500),
+    supabase.from("candidates").select("id", { count: "exact", head: true }),
+    supabase
+      .from("interviews")
+      .select(
+        `
           id,
           interviewer_name,
           scheduled_at,
@@ -77,19 +90,34 @@ export default async function AdminDashboardPage() {
             job:jobs ( title )
           )
         `
-        )
-        .eq("status", "scheduled")
-        .gte("scheduled_at", new Date().toISOString())
-        .order("scheduled_at", { ascending: true })
-        .limit(6),
-      supabase.from("job_offers").select("status").limit(300),
-    ]);
+      )
+      .eq("status", "scheduled")
+      .gte("scheduled_at", new Date().toISOString())
+      .order("scheduled_at", { ascending: true })
+      .limit(6),
+    supabase
+      .from("interviews")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "scheduled")
+      .gte("scheduled_at", new Date().toISOString()),
+    supabase.from("job_offers").select("status").limit(300),
+  ]);
 
   const jobs = jobsRes.data || [];
   const applications = appsRes.data || [];
   const totalCandidates = candidatesCountRes.count || 0;
   const upcomingInterviews = interviewsRes.data || [];
+  const totalUpcomingInterviews =
+    interviewsCountRes.count ?? upcomingInterviews.length;
   const offers = offersRes.data || [];
+
+  const overdueSlaApps = applications.filter((a) => {
+    const aging = computeStageAging(
+      a.stage,
+      a.stage_entered_at || a.created_at
+    );
+    return aging.status === "overdue";
+  });
 
   const publishedJobs = jobs.filter((j) => j.status === "published").length;
   const hiredApps = applications.filter((a) => a.stage === "contratado");
@@ -253,7 +281,7 @@ export default async function AdminDashboardPage() {
           </div>
           <div>
             <p className="kpi-card-value">
-              {upcomingInterviews.length} Agendada(s)
+              {totalUpcomingInterviews} Agendada(s)
             </p>
             <p className="kpi-card-sublabel">
               Convites com arquivo .ics integrado
@@ -262,26 +290,58 @@ export default async function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* Faixa Informativa Estilo Central */}
-      <div className="card-enterprise flex flex-wrap items-center justify-between gap-4 p-4">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#e2e8f0] bg-[#2f3e68]/10 text-[#2f3e68]">
-            <Shield className="h-5 w-5" />
+      {/* Faixa Informativa Estilo Central: SLA + Governança LGPD/IA */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="card-enterprise flex flex-wrap items-center justify-between gap-4 p-4">
+          <div className="flex items-center gap-3.5">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${
+                overdueSlaApps.length > 0
+                  ? "border-[#fde68a] bg-[#fffbeb] text-[#b45309]"
+                  : "border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]"
+              }`}
+            >
+              <Clock className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-[#0f172a]">
+                {overdueSlaApps.length > 0
+                  ? `${overdueSlaApps.length} candidatura(s) acima do SLA da etapa`
+                  : "SLA do Funil 100% em dia"}
+              </p>
+              <p className="text-xs text-[#64748b]">
+                {overdueSlaApps.length > 0
+                  ? "Há candidatos aguardando retorno acima do prazo ideal (3–7 dias por etapa)."
+                  : "Nenhum candidato parado acima do prazo operacional nas etapas ativas."}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-sm font-bold text-[#0f172a]">
-              Governança &amp; Conformidade LGPD Ativa
-            </p>
-            <p className="text-xs text-[#64748b]">
-              RLS em todas as tabelas, currículos em bucket privado, logs de
-              auditoria corporativa e QR Codes rastreáveis por canal.
-            </p>
-          </div>
+          <Link href="/admin/kanban" className="btn-secondary text-xs">
+            Revisar Kanban
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
-        <Link href="/admin/administracao" className="btn-secondary text-xs">
-          Abrir Administração
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+
+        <div className="card-enterprise flex flex-wrap items-center justify-between gap-4 p-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#e2e8f0] bg-[#2f3e68]/10 text-[#2f3e68]">
+              <Shield className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-[#0f172a]">
+                Governança LGPD &amp; RAG Consultivo Ativo
+              </p>
+              <p className="text-xs text-[#64748b]">
+                RLS em todas as tabelas, busca semântica pgvector/FTS e apoio
+                explicável com decisão humana.
+              </p>
+            </div>
+          </div>
+          <Link href="/admin/administracao" className="btn-secondary text-xs">
+            Administração
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* Analytics: Funil + Origem UTM + Motivos de Encerramento */}
