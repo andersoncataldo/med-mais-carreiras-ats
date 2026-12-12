@@ -117,7 +117,7 @@ export default function OfferLetterPage({
     if (!offer) return;
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/public/offers/${token}`, {
+      const res = await fetch(`/api/public/offers/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, notes }),
@@ -151,25 +151,32 @@ export default function OfferLetterPage({
   }
 
   async function toggleChecklist(itemId: string) {
-    if (!offer) return;
+    if (!offer || submitting) return;
     const prevChecklist = offer.onboarding_checklist;
     const updated = prevChecklist.map((item) =>
       item.id === itemId ? { ...item, done: !item.done } : item
     );
+    setSubmitting(true);
     setOffer({ ...offer, onboarding_checklist: updated });
     try {
-      const res = await fetch(`/api/public/offers/${token}`, {
+      const res = await fetch(`/api/public/offers/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "checklist", checklist: updated }),
       });
       if (!res.ok) {
-        setOffer({ ...offer, onboarding_checklist: prevChecklist });
+        setOffer((cur) =>
+          cur ? { ...cur, onboarding_checklist: prevChecklist } : cur
+        );
         showToast("error", "Não foi possível salvar o checklist.");
       }
     } catch {
-      setOffer({ ...offer, onboarding_checklist: prevChecklist });
+      setOffer((cur) =>
+        cur ? { ...cur, onboarding_checklist: prevChecklist } : cur
+      );
       showToast("error", "Erro de conexão ao salvar checklist.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -273,7 +280,9 @@ export default function OfferLetterPage({
                       Remuneração Mensal &amp; Regime
                     </p>
                     <p className="mt-1 font-mono text-lg font-extrabold text-[#047857]">
-                      {formatCurrencyBRL(offer.salary_amount)}
+                      {formatCurrencyBRL(offer.salary_amount, {
+                        showCents: true,
+                      })}
                     </p>
                     <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-[#64748b]">
                       <Briefcase className="h-3.5 w-3.5" />
@@ -304,6 +313,11 @@ export default function OfferLetterPage({
                       <Clock className="h-4 w-4 text-[#2f3e68]" />
                       {offer.work_schedule}
                     </p>
+                    {offer.status === "sent" && offer.expires_at && (
+                      <p className="mt-1 text-[11px] font-semibold text-[#b45309]">
+                        Válida até {formatDateBR(offer.expires_at)}
+                      </p>
+                    )}
                   </div>
                 </div>
 

@@ -251,7 +251,7 @@ export function AdministrationClient({
 
   async function executeProcessLgpd(
     req: LgpdRequest,
-    action: "anonymize" | "complete"
+    action: "anonymize" | "complete" | "reject"
   ) {
     setBusyId(req.id);
     try {
@@ -265,10 +265,11 @@ export function AdministrationClient({
         notify("error", data.error || "Erro ao processar solicitação LGPD.");
         return;
       }
+      const nextStatus = action === "reject" ? "rejected" : "completed";
       setLgpdRequests((prev) =>
         prev.map((r) =>
           r.id === req.id
-            ? { ...r, status: "completed", resolved_at: new Date().toISOString() }
+            ? { ...r, status: nextStatus, resolved_at: new Date().toISOString() }
             : r
         )
       );
@@ -276,7 +277,9 @@ export function AdministrationClient({
         "success",
         action === "anonymize"
           ? "Dados anonimizados e currículo removido com sucesso."
-          : "Solicitação LGPD marcada como concluída."
+          : action === "reject"
+            ? "Solicitação LGPD rejeitada."
+            : "Solicitação LGPD marcada como concluída."
       );
       router.refresh();
     } finally {
@@ -287,7 +290,7 @@ export function AdministrationClient({
 
   function handleProcessLgpd(
     req: LgpdRequest,
-    action: "anonymize" | "complete"
+    action: "anonymize" | "complete" | "reject"
   ) {
     if (action === "anonymize") {
       setConfirmState({
@@ -295,6 +298,15 @@ export function AdministrationClient({
         description: `Os dados pessoais e o currículo PDF de ${req.candidate_email} serão anonimizados/removidos permanentemente, mantendo apenas as estatísticas agregadas do funil. Essa ação não pode ser desfeita.`,
         confirmLabel: "Anonimizar agora",
         onConfirm: () => executeProcessLgpd(req, "anonymize"),
+      });
+      return;
+    }
+    if (action === "reject") {
+      setConfirmState({
+        title: "Rejeitar solicitação LGPD",
+        description: `Deseja marcar a solicitação de ${req.candidate_email} como rejeitada (ex.: titular não encontrado ou solicitação duplicada)?`,
+        confirmLabel: "Rejeitar",
+        onConfirm: () => executeProcessLgpd(req, "reject"),
       });
       return;
     }
@@ -762,10 +774,16 @@ export function AdministrationClient({
                           className={`status-badge ${
                             req.status === "completed"
                               ? "badge-success"
-                              : "badge-warning"
+                              : req.status === "rejected"
+                                ? "badge-neutral"
+                                : "badge-warning"
                           }`}
                         >
-                          {req.status === "completed" ? "Concluída" : "Pendente"}
+                          {req.status === "completed"
+                            ? "Concluída"
+                            : req.status === "rejected"
+                              ? "Rejeitada"
+                              : "Pendente"}
                         </span>
                       </td>
                       <td className="px-3.5 py-3 font-mono text-xs text-[#64748b]">
@@ -773,37 +791,49 @@ export function AdministrationClient({
                       </td>
                       <td className="px-3.5 py-3">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyId === req.id}
-                            onClick={() => handleExportLgpd(req)}
-                            className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            JSON
-                          </button>
-                          {req.status === "pending" && isAdmin && (
+                          {isAdmin && (
                             <button
                               type="button"
                               disabled={busyId === req.id}
-                              onClick={() =>
-                                handleProcessLgpd(
-                                  req,
-                                  req.request_type === "deletion"
-                                    ? "anonymize"
-                                    : "complete"
-                                )
-                              }
-                              className={
-                                req.request_type === "deletion"
-                                  ? "btn-danger-outline"
-                                  : "btn-primary min-h-8 px-2.5 py-1 text-xs"
-                              }
+                              onClick={() => handleExportLgpd(req)}
+                              className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
                             >
-                              {req.request_type === "deletion"
-                                ? "Anonimizar Dados"
-                                : "Marcar Concluída"}
+                              <Download className="h-3.5 w-3.5" />
+                              JSON
                             </button>
+                          )}
+                          {req.status === "pending" && isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyId === req.id}
+                                onClick={() =>
+                                  handleProcessLgpd(
+                                    req,
+                                    req.request_type === "deletion"
+                                      ? "anonymize"
+                                      : "complete"
+                                  )
+                                }
+                                className={
+                                  req.request_type === "deletion"
+                                    ? "btn-danger-outline"
+                                    : "btn-primary min-h-8 px-2.5 py-1 text-xs"
+                                }
+                              >
+                                {req.request_type === "deletion"
+                                  ? "Anonimizar Dados"
+                                  : "Marcar Concluída"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === req.id}
+                                onClick={() => handleProcessLgpd(req, "reject")}
+                                className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                              >
+                                Rejeitar
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>

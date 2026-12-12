@@ -24,7 +24,6 @@ export default async function EditJobPage({
     supabase
       .from("departments")
       .select("id, name, slug, is_active")
-      .eq("is_active", true)
       .order("sort_order", { ascending: true }),
   ]);
 
@@ -38,6 +37,10 @@ export default async function EditJobPage({
       (a, b) => a.sort_order - b.sort_order
     ),
   };
+
+  const visibleDepartments = ((deptsRes.data || []) as Department[]).filter(
+    (d) => d.is_active || d.id === job.department_id
+  );
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -54,10 +57,7 @@ export default async function EditJobPage({
         </h1>
       </div>
 
-      <JobForm
-        departments={(deptsRes.data || []) as Department[]}
-        initialJob={job}
-      />
+      <JobForm departments={visibleDepartments} initialJob={job} />
     </div>
   );
 }

@@ -245,30 +245,73 @@ function TrackContent() {
               </span>
             </div>
 
-            {/* Banner especial: Carta Proposta Digital ou Contratado */}
+            {/* Banner especial: Carta Proposta Digital (respeitando status real!) */}
             {result.offer && (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#a7f3d0] bg-[#ecfdf5] p-4">
+              <div
+                className={`mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 ${
+                  result.offer.status === "declined"
+                    ? "border-[#fecdd3] bg-[#fff1f2]"
+                    : result.offer.status === "expired"
+                      ? "border-[#cbd5e1] bg-[#f8fafc]"
+                      : "border-[#a7f3d0] bg-[#ecfdf5]"
+                }`}
+              >
                 <div className="flex items-start gap-3">
-                  <PartyPopper className="mt-0.5 h-5 w-5 shrink-0 text-[#059669]" />
+                  <PartyPopper
+                    className={`mt-0.5 h-5 w-5 shrink-0 ${
+                      result.offer.status === "declined"
+                        ? "text-[#be123c]"
+                        : result.offer.status === "expired"
+                          ? "text-[#64748b]"
+                          : "text-[#059669]"
+                    }`}
+                  />
                   <div>
-                    <p className="text-sm font-bold text-[#065f46]">
+                    <p
+                      className={`text-sm font-bold ${
+                        result.offer.status === "declined"
+                          ? "text-[#9f1239]"
+                          : result.offer.status === "expired"
+                            ? "text-[#334155]"
+                            : "text-[#065f46]"
+                      }`}
+                    >
                       {result.offer.status === "accepted"
                         ? "Proposta Aceita & Checklist Pré-Admissional Disponível!"
-                        : "Você recebeu uma Carta Proposta Oficial!"}
+                        : result.offer.status === "declined"
+                          ? "Carta Proposta Declinada"
+                          : result.offer.status === "expired"
+                            ? "Carta Proposta Expirada"
+                            : "Você recebeu uma Carta Proposta Oficial!"}
                     </p>
-                    <p className="mt-0.5 text-xs text-[#047857]">
+                    <p
+                      className={`mt-0.5 text-xs ${
+                        result.offer.status === "declined"
+                          ? "text-[#be123c]"
+                          : result.offer.status === "expired"
+                            ? "text-[#64748b]"
+                            : "text-[#047857]"
+                      }`}
+                    >
                       Previsão de início: {formatDateBR(result.offer.start_date)}
                     </p>
                   </div>
                 </div>
                 <Link
                   href={`/proposta/${result.offer.token}`}
-                  className="btn-primary !bg-[#059669] hover:!bg-[#047857] text-xs"
+                  className={`text-xs ${
+                    result.offer.status === "declined" ||
+                    result.offer.status === "expired"
+                      ? "btn-secondary"
+                      : "btn-primary !bg-[#059669] hover:!bg-[#047857]"
+                  }`}
                 >
                   <FileCheck2 className="h-4 w-4" />
                   {result.offer.status === "accepted"
                     ? "Abrir Checklist Admissional"
-                    : "Abrir Carta Proposta"}
+                    : result.offer.status === "sent"
+                      ? "Abrir Carta Proposta"
+                      : "Ver detalhes da Proposta"}
                 </Link>
               </div>
             )}

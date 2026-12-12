@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { buildInterviewIcs } from "@/lib/email";
+import { buildInterviewIcs, sendCorporateEmail } from "@/lib/email";
 import { logAudit } from "@/lib/audit";
 import { brand } from "@/lib/brand";
-import { unwrapOne } from "@/lib/utils";
+import { formatDateTimeBR, unwrapOne } from "@/lib/utils";
 
 const interviewSchema = z.object({
   interviewer_name: z.string().trim().min(2, "Informe o entrevistador.").max(120),
@@ -44,6 +44,12 @@ export async function POST(
       );
     }
 
+    // Normaliza datetime-local sem fuso ("YYYY-MM-DDTHH:mm") para Brasília (-03:00)
+    const rawSched = parsed.data.scheduled_at.trim();
+    const normalizedSched = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(rawSched)
+      ? `${rawSched.length === 16 ? `${rawSched}:00` : rawSched}-03:00`
+      : rawSched;
+
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("interviews")
@@ -51,7 +57,7 @@ export async function POST(
         application_id: id,
         scheduled_by: staff.id,
         interviewer_name: parsed.data.interviewer_name,
-        scheduled_at: new Date(parsed.data.scheduled_at).toISOString(),
+        scheduled_at: new Date(normalizedSched).toISOString(),
         duration_minutes: parsed.data.duration_minutes,
         format: parsed.data.format,
         location_or_link: parsed.data.location_or_link || null,
@@ -79,15 +85,51 @@ export async function POST(
       },
     });
 
+    // Envia convite de entrevista por e-mail ao candidato (best-effort)
+    let emailSent = false;
+    try {
+      const { data: appInfo } = await supabase
+        .from("applications")
+        .select("protocol, candidate:candidates(full_name, email), job:jobs(title)")
+        .eq("id", id)
+        .maybeSingle();
+      const cand = appInfo ? unwrapOne(appInfo.candidate) : null;
+      const job = appInfo ? unwrapOne(appInfo.job) : null;
+      if (cand?.email && !cand.email.endsWith("@lgpd.local")) {
+        const icsContent = buildInterviewIcs({
+          title: `Entrevista ${brand.companyName}: ${job?.title || "Vaga"}`,
+          description: `Entrevistador: ${data.interviewer_name}\nFormato: ${data.format}\nProtocolo: ${appInfo?.protocol || "-"}`,
+          location: data.location_or_link || brand.primaryCity,
+          startIso: data.scheduled_at,
+          durationMinutes: data.duration_minutes,
+        });
+        await sendCorporateEmail({
+          to: cand.email,
+          subject: `Convite de Entrevista — ${job?.title || "Vaga"} | ${brand.companyName}`,
+          text: `Olá ${cand.full_name.split(" ")[0]}!\n\nSua entrevista para a vaga de ${job?.title || "nossa equipe"} foi agendada:\n\nData e horário: ${formatDateTimeBR(data.scheduled_at)} (Horário de Brasília)\nEntrevistador(a): ${data.interviewer_name}\nFormato: ${data.format}\nLocal / Link: ${data.location_or_link || brand.primaryCity}${data.notes ? `\nObservações: ${data.notes}` : ""}\n\nEm anexo segue o convite de calendário (.ics) para adicionar à sua agenda.\n\nEquipe de Pessoas & Cultura — ${brand.legalName}`,
+          attachments: [
+            {
+              filename: `entrevista-${appInfo?.protocol || data.id.slice(0, 8)}.ics`,
+              content: icsContent,
+              contentType: "text/calendar; charset=utf-8; method=PUBLISH",
+            },
+          ],
+        });
+        emailSent = true;
+      }
+    } catch (mailErr) {
+      console.warn("Aviso envio e-mail de entrevista:", mailErr);
+    }
+
     await logAudit({
       staff,
       action: "interview.scheduled",
       entityType: "application",
       entityId: id,
-      details: { interviewId: data.id, format: data.format },
+      details: { interviewId: data.id, format: data.format, emailSent },
     });
 
-    return NextResponse.json({ interview: data }, { status: 201 });
+    return NextResponse.json({ interview: data, emailSent }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Erro interno." }, { status: 500 });
   }
@@ -186,6 +228,13 @@ export async function GET(
     return NextResponse.json(
       { error: "Entrevista não encontrada." },
       { status: 404 }
+    );
+  }
+
+  if (interview.status === "cancelled") {
+    return NextResponse.json(
+      { error: "Esta entrevista foi cancelada e não possui convite ativo." },
+      { status: 409 }
     );
   }
 

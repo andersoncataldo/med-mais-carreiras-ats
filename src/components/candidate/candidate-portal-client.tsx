@@ -22,6 +22,7 @@ import {
   type Candidate,
 } from "@/lib/types";
 import { formatDateBR } from "@/lib/utils";
+import { UF_OPTIONS } from "@/lib/constants";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Toast, type ToastMessage } from "@/components/ui/toast";
 
@@ -303,12 +304,21 @@ export function CandidatePortalClient({
                     {app.offer && (
                       <Link
                         href={`/proposta/${app.offer.token}`}
-                        className="btn-primary min-h-8 !bg-[#059669] hover:!bg-[#047857] px-3 py-1 text-xs"
+                        className={
+                          app.offer.status === "declined" ||
+                          app.offer.status === "expired"
+                            ? "btn-secondary min-h-8 px-3 py-1 text-xs"
+                            : "btn-primary min-h-8 !bg-[#059669] hover:!bg-[#047857] px-3 py-1 text-xs"
+                        }
                       >
                         <FileCheck2 className="h-3.5 w-3.5" />
                         {app.offer.status === "accepted"
                           ? "Checklist Pré-Admissional"
-                          : "Abrir Carta Proposta"}
+                          : app.offer.status === "declined"
+                            ? "Proposta Declinada"
+                            : app.offer.status === "expired"
+                              ? "Proposta Expirada"
+                              : "Abrir Carta Proposta"}
                       </Link>
                     )}
                   </div>
@@ -355,14 +365,17 @@ export function CandidatePortalClient({
             </div>
             <div>
               <label className="form-label">UF</label>
-              <input
-                type="text"
-                maxLength={2}
-                required
+              <select
                 value={state}
-                onChange={(e) => setState(e.target.value.toUpperCase())}
-                className="form-input uppercase"
-              />
+                onChange={(e) => setState(e.target.value)}
+                className="form-input"
+              >
+                {UF_OPTIONS.map((uf) => (
+                  <option key={uf} value={uf}>
+                    {uf}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -413,7 +426,15 @@ export function CandidatePortalClient({
                 type="file"
                 accept="application/pdf"
                 className="hidden"
-                onChange={(e) => setNewResumeFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  if (file && file.size > 5 * 1024 * 1024) {
+                    showToast("error", "O currículo PDF deve ter no máximo 5 MB.");
+                    e.target.value = "";
+                    return;
+                  }
+                  setNewResumeFile(file);
+                }}
               />
             </label>
           </div>

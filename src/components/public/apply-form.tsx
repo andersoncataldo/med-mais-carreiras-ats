@@ -194,6 +194,15 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
     );
   }
 
+  if (brand.requireCandidateLogin && !authChecked) {
+    return (
+      <div className="card-enterprise flex items-center justify-center gap-2 p-8 text-xs text-[#64748b]">
+        <Loader2 className="h-4 w-4 animate-spin text-[#2f3e68]" />
+        Verificando sua sessão...
+      </div>
+    );
+  }
+
   if (brand.requireCandidateLogin && authChecked && !signedInUser) {
     const nextPath = pathname || "/";
     return (
@@ -282,10 +291,11 @@ export function ApplyForm({ jobId, jobTitle, questions }: ApplyFormProps) {
               id="email"
               type="email"
               required
+              readOnly={Boolean(signedInUser)}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="voce@email.com"
-              className="form-input"
+              className={`form-input ${signedInUser ? "bg-[#f8fafc] text-[#475569] cursor-not-allowed" : ""}`}
             />
           </div>
           <div>

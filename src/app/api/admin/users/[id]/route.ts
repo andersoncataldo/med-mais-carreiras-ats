@@ -46,6 +46,20 @@ export async function PATCH(
 
     const admin = createAdminClient();
 
+    // Garante que o alvo é um perfil staff existente antes de alterar app_metadata
+    const { data: existingProfile } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!existingProfile) {
+      return NextResponse.json(
+        { error: "Usuário da equipe não encontrado." },
+        { status: 404 }
+      );
+    }
+
     const authPatch: Record<string, unknown> = {};
     if (parsed.data.role) {
       authPatch.app_metadata = { role: parsed.data.role };
@@ -66,6 +80,9 @@ export async function PATCH(
           { error: "Falha ao sincronizar permissões no Supabase Auth." },
           { status: 500 }
         );
+      }
+      if (parsed.data.is_active === false) {
+        await admin.auth.admin.signOut(id).catch(() => {});
       }
     }
 

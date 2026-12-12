@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentStaff } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit";
+import { parseDateEndOfDayISO } from "@/lib/utils";
 
 const questionSchema = z.object({
   question_text: z.string().trim().min(3).max(400),
@@ -88,10 +89,7 @@ export async function PATCH(
       updatePayload.location_state = jobFields.location_state.toUpperCase();
     }
     if (jobFields.closes_at !== undefined) {
-      updatePayload.closes_at =
-        jobFields.closes_at && !Number.isNaN(Date.parse(jobFields.closes_at))
-          ? new Date(jobFields.closes_at).toISOString()
-          : null;
+      updatePayload.closes_at = parseDateEndOfDayISO(jobFields.closes_at);
     }
     // Só define published_at na primeira publicação (preserva idade da vaga / Google for Jobs!)
     if (jobFields.status === "published" && !existingJob.published_at) {
@@ -112,9 +110,18 @@ export async function PATCH(
     }
 
     if (questions !== undefined) {
-      await supabase.from("job_questions").delete().eq("job_id", id);
+      const { error: delQErr } = await supabase
+        .from("job_questions")
+        .delete()
+        .eq("job_id", id);
+      if (delQErr) {
+        return NextResponse.json(
+          { error: "Vaga salva, mas falhou ao atualizar perguntas de triagem." },
+          { status: 500 }
+        );
+      }
       if (questions.length > 0) {
-        await supabase.from("job_questions").insert(
+        const { error: insQErr } = await supabase.from("job_questions").insert(
           questions.map((q, index) => ({
             job_id: id,
             question_text: q.question_text,
@@ -126,6 +133,13 @@ export async function PATCH(
             sort_order: index + 1,
           }))
         );
+        if (insQErr) {
+          console.error("Erro inserindo perguntas:", insQErr);
+          return NextResponse.json(
+            { error: "Vaga salva, mas falhou ao gravar novas perguntas de triagem." },
+            { status: 500 }
+          );
+        }
       }
     }
 
@@ -161,11 +175,29 @@ export async function DELETE(
 
   const { id } = await params;
   const supabase = await createClient();
+  const admin = createAdminClient();
   const { data: existing } = await supabase
     .from("jobs")
     .select("title")
     .eq("id", id)
     .maybeSingle();
+
+  // Limpa PDFs de candidaturas exclusivos desta vaga antes da exclusão em cascata
+  const { data: appResumes } = await admin
+    .from("applications")
+    .select("resume_path, candidate:candidates(resume_path)")
+    .eq("job_id", id);
+
+  const orphanPaths: string[] = [];
+  for (const row of appResumes || []) {
+    const cand = Array.isArray(row.candidate) ? row.candidate[0] : row.candidate;
+    if (row.resume_path && row.resume_path !== cand?.resume_path) {
+      orphanPaths.push(row.resume_path);
+    }
+  }
+  if (orphanPaths.length > 0) {
+    await admin.storage.from("resumes").remove(orphanPaths).catch(() => {});
+  }
 
   const { error } = await supabase.from("jobs").delete().eq("id", id);
   if (error) {

@@ -44,16 +44,24 @@ export async function GET(
     );
   }
 
-  // Marca automaticamente como expirada se o prazo passou sem resposta
+  const getAppObj = unwrapOne(offer.application);
+  const getCandObj = getAppObj ? unwrapOne(getAppObj.candidate) : null;
+  const isClosedOrAnonymized =
+    getAppObj?.stage === "reprovado" ||
+    getAppObj?.stage === "banco_talentos" ||
+    Boolean(getCandObj?.email?.endsWith("@lgpd.local"));
+
+  // Marca automaticamente como expirada se o prazo passou ou candidatura foi encerrada/anonimizada
   if (
     offer.status === "sent" &&
-    offer.expires_at &&
-    new Date(offer.expires_at).getTime() < Date.now()
+    (isClosedOrAnonymized ||
+      (offer.expires_at && new Date(offer.expires_at).getTime() < Date.now()))
   ) {
     await admin
       .from("job_offers")
       .update({ status: "expired" })
-      .eq("id", offer.id);
+      .eq("id", offer.id)
+      .eq("status", "sent");
     offer.status = "expired";
   }
 
@@ -165,9 +173,26 @@ export async function POST(
     const candObj = appObj ? unwrapOne(appObj.candidate) : null;
     const actorName = candObj?.full_name || "Candidato(a)";
 
+    // Impede que candidatura já encerrada/reprovada/anonimizada aceite proposta revogada
+    if (
+      appObj?.stage === "reprovado" ||
+      appObj?.stage === "banco_talentos" ||
+      Boolean(candObj?.email?.endsWith("@lgpd.local"))
+    ) {
+      await admin
+        .from("job_offers")
+        .update({ status: "expired" })
+        .eq("id", offer.id)
+        .eq("status", "sent");
+      return NextResponse.json(
+        { error: "Esta proposta não está mais válida pois o processo foi encerrado." },
+        { status: 409 }
+      );
+    }
+
     if (parsed.data.action === "accept") {
       const nowIso = new Date().toISOString();
-      const { error: offerUpdErr } = await admin
+      const { data: updatedOffer, error: offerUpdErr } = await admin
         .from("job_offers")
         .update({
           status: "accepted",
@@ -175,12 +200,21 @@ export async function POST(
           candidate_response_notes: parsed.data.notes || null,
         })
         .eq("id", offer.id)
-        .eq("status", "sent");
+        .eq("status", "sent")
+        .select("id")
+        .maybeSingle();
 
       if (offerUpdErr) {
         return NextResponse.json(
           { error: "Erro ao registrar aceite da proposta." },
           { status: 500 }
+        );
+      }
+
+      if (!updatedOffer) {
+        return NextResponse.json(
+          { error: "Esta proposta já foi respondida por outra ação simultânea." },
+          { status: 409 }
         );
       }
 
@@ -190,6 +224,7 @@ export async function POST(
           stage: "contratado",
           hired_at: nowIso,
           closed_at: nowIso,
+          rejection_reason: null,
           candidate_feedback:
             "Parabéns! Sua Carta Proposta foi aceita e você já está na etapa de Admissão / Onboarding.",
         })
@@ -222,8 +257,8 @@ export async function POST(
       return NextResponse.json({ ok: true, status: "accepted" });
     }
 
-    // decline
-    const { error: decErr } = await admin
+    // decline (com proteção contra TOCTOU / duplo clique)
+    const { data: declinedOffer, error: decErr } = await admin
       .from("job_offers")
       .update({
         status: "declined",
@@ -231,7 +266,9 @@ export async function POST(
         candidate_response_notes: parsed.data.notes || null,
       })
       .eq("id", offer.id)
-      .eq("status", "sent");
+      .eq("status", "sent")
+      .select("id")
+      .maybeSingle();
 
     if (decErr) {
       return NextResponse.json(
@@ -239,6 +276,20 @@ export async function POST(
         { status: 500 }
       );
     }
+
+    if (!declinedOffer) {
+      return NextResponse.json(
+        { error: "Esta proposta já foi respondida por outra ação simultânea." },
+        { status: 409 }
+      );
+    }
+
+    await admin
+      .from("applications")
+      .update({
+        rejection_reason: "desistencia_candidato",
+      })
+      .eq("id", offer.application_id);
 
     await admin.from("application_events").insert({
       application_id: offer.application_id,
@@ -255,7 +306,7 @@ export async function POST(
       action: "offer.declined",
       entityType: "application",
       entityId: offer.application_id,
-      details: { offerId: offer.id },
+      details: { offerId: offer.id, notes: parsed.data.notes || null },
     });
 
     return NextResponse.json({ ok: true, status: "declined" });

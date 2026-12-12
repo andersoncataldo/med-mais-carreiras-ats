@@ -5,6 +5,9 @@ import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { evaluateScreeningAnswers } from "@/lib/constants";
 import { isSafeHttpUrl } from "@/lib/utils";
+import { sendCorporateEmail } from "@/lib/email";
+import { extractTextFromPdfBuffer } from "@/lib/rag/pdf-extract";
+import { extractSkills } from "@/lib/rag/engine";
 import { brand } from "@/lib/brand";
 
 const applicationSchema = z.object({
@@ -49,7 +52,7 @@ const applicationSchema = z.object({
 
 function generateProtocol(): string {
   const year = new Date().getFullYear();
-  const token = crypto.randomBytes(3).toString("hex").toUpperCase();
+  const token = crypto.randomBytes(4).toString("hex").toUpperCase();
   return `MMS-${year}-${token}`;
 }
 
@@ -170,12 +173,27 @@ export async function POST(request: Request) {
       data.answers
     );
 
-    // 2. Verifica candidato e duplicidade ANTES de subir PDF ou sobrescrever PII!
+    // 2. Verifica candidato, proteção de conta e duplicidade ANTES de subir PDF ou gravar PII!
+    const isAuthenticatedOwner =
+      Boolean(authUser) &&
+      authUser!.email?.toLowerCase() === normalizedEmail &&
+      authUser!.app_metadata?.role === "candidate";
+
     const { data: existingCand } = await admin
       .from("candidates")
       .select("id, auth_user_id, resume_path, resume_filename")
       .eq("email", normalizedEmail)
       .maybeSingle();
+
+    if (existingCand && existingCand.auth_user_id && !isAuthenticatedOwner) {
+      return NextResponse.json(
+        {
+          error:
+            "Este e-mail já possui uma conta protegida. Faça login na Área do Candidato para enviar sua inscrição com segurança.",
+        },
+        { status: 401 }
+      );
+    }
 
     if (existingCand) {
       const { data: existingApp } = await admin
@@ -196,9 +214,10 @@ export async function POST(request: Request) {
       }
     }
 
-    // 3. Upload validado de PDF (%PDF- magic bytes) apenas quando candidatura é válida
+    // 3. Upload validado de PDF (%PDF- magic bytes) + extração RAG segura
     let resumePath: string | null = null;
     let resumeFilename: string | null = null;
+    let extractedResumeText: string | null = null;
     const resumeFile = formData.get("resume");
 
     if (resumeFile instanceof File && resumeFile.size > 0) {
@@ -245,13 +264,19 @@ export async function POST(request: Request) {
 
       resumePath = storagePath;
       resumeFilename = resumeFile.name;
+
+      // Extração RAG determinística (sem bloquear se PDF for escaneado)
+      const pdfExtraction = extractTextFromPdfBuffer(buffer);
+      if (pdfExtraction.text) {
+        extractedResumeText = pdfExtraction.text;
+      }
     }
 
-    // 4. Segurança de conta: só vincula auth_user_id se o e-mail logado for EXATAMENTE o mesmo e role === candidate
-    const isAuthenticatedOwner =
-      Boolean(authUser) &&
-      authUser!.email?.toLowerCase() === normalizedEmail &&
-      authUser!.app_metadata?.role === "candidate";
+    const cleanupUploadedPdf = async () => {
+      if (resumePath) {
+        await admin.storage.from("resumes").remove([resumePath]).catch(() => {});
+      }
+    };
 
     const effectiveResumePath =
       resumePath || (isAuthenticatedOwner ? existingCand?.resume_path : null) || null;
@@ -263,10 +288,14 @@ export async function POST(request: Request) {
     const retentionUntil = new Date();
     retentionUntil.setMonth(retentionUntil.getMonth() + 12);
 
+    const detectedSkills = extractSkills(
+      `${data.professional_summary || ""} ${extractedResumeText || ""}`
+    );
+
     let candidateId: string;
 
-    if (existingCand && existingCand.auth_user_id && !isAuthenticatedOwner) {
-      // Conta já protegida por login: não sobrescreve PII do perfil sem autenticação; apenas vincula candidatura
+    if (existingCand && !isAuthenticatedOwner) {
+      // Candidato anônimo já existe sem conta: não sobrescreve PII cadastrado anteriormente sem login
       candidateId = existingCand.id;
     } else {
       const candidatePayload = {
@@ -286,6 +315,10 @@ export async function POST(request: Request) {
         ...(resumePath
           ? { resume_path: resumePath, resume_filename: resumeFilename }
           : {}),
+        ...(extractedResumeText
+          ? { resume_extracted_text: extractedResumeText }
+          : {}),
+        ...(detectedSkills.length > 0 ? { extracted_skills: detectedSkills } : {}),
       };
 
       const { data: candidate, error: candidateError } = await admin
@@ -295,6 +328,7 @@ export async function POST(request: Request) {
         .single();
 
       if (candidateError || !candidate) {
+        await cleanupUploadedPdf();
         return NextResponse.json(
           { error: "Erro ao registrar dados do candidato." },
           { status: 500 }
@@ -303,29 +337,48 @@ export async function POST(request: Request) {
       candidateId = candidate.id;
     }
 
-    // 5. Cria candidatura (com tratamento de corrida 23505)
-    const protocol = generateProtocol();
+    // 5. Cria candidatura com retry em caso raro de colisão de protocolo e limpeza de PDF órfão
     const utmSource = data.utm_source || "portal";
-    const { data: application, error: appError } = await admin
-      .from("applications")
-      .insert({
-        protocol,
-        job_id: data.job_id,
-        candidate_id: candidateId,
-        stage: "inscrito",
-        answers: data.answers,
-        resume_path: effectiveResumePath,
-        resume_filename: effectiveResumeFilename,
-        source: utmSource,
-        utm_source: utmSource,
-        screening_score: screeningScore,
-        knockout_passed: knockoutPassed,
-      })
-      .select("id, protocol")
-      .single();
+    let application: { id: string; protocol: string } | null = null;
+    let lastAppError: { code?: string; message?: string } | null = null;
 
-    if (appError || !application) {
-      if (appError?.code === "23505") {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const protocol = generateProtocol();
+      const { data: inserted, error: appError } = await admin
+        .from("applications")
+        .insert({
+          protocol,
+          job_id: data.job_id,
+          candidate_id: candidateId,
+          stage: "inscrito",
+          answers: data.answers,
+          resume_path: effectiveResumePath,
+          resume_filename: effectiveResumeFilename,
+          source: utmSource,
+          utm_source: utmSource,
+          screening_score: screeningScore,
+          knockout_passed: knockoutPassed,
+        })
+        .select("id, protocol")
+        .single();
+
+      if (!appError && inserted) {
+        application = inserted;
+        break;
+      }
+      lastAppError = appError;
+      if (
+        appError?.code === "23505" &&
+        appError.message?.toLowerCase().includes("protocol")
+      ) {
+        continue;
+      }
+      break;
+    }
+
+    if (!application) {
+      await cleanupUploadedPdf();
+      if (lastAppError?.code === "23505") {
         return NextResponse.json(
           { error: "Você já possui uma candidatura registrada para esta vaga." },
           { status: 409 }
@@ -349,6 +402,18 @@ export async function POST(request: Request) {
         knockout_passed: knockoutPassed,
       },
     });
+
+    // 6. Envia e-mail de confirmação com protocolo + link de rastreamento (best-effort)
+    try {
+      const trackUrl = `${brand.appUrl}/acompanhar?protocolo=${encodeURIComponent(application.protocol)}&email=${encodeURIComponent(normalizedEmail)}`;
+      await sendCorporateEmail({
+        to: normalizedEmail,
+        subject: `Candidatura Recebida — ${job.title} (${application.protocol})`,
+        text: `Olá ${data.full_name.split(" ")[0]}!\n\nRecebemos sua candidatura para a vaga de ${job.title} na ${brand.companyName}.\n\nProtocolo de acompanhamento: ${application.protocol}\n\nAcompanhe o andamento em tempo real pelo link abaixo:\n${trackUrl}\n\nObrigado pelo interesse em fazer parte da nossa equipe!\nEquipe de Pessoas & Cultura — ${brand.legalName}`,
+      });
+    } catch (mailErr) {
+      console.warn("Aviso envio e-mail de confirmação de candidatura:", mailErr);
+    }
 
     return NextResponse.json(
       {

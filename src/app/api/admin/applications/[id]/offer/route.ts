@@ -69,9 +69,19 @@ export async function POST(
 
     const { data: existingOffer } = await supabase
       .from("job_offers")
-      .select("id, token")
+      .select("id, token, status")
       .eq("application_id", id)
       .maybeSingle();
+
+    if (existingOffer?.status === "accepted" || app.stage === "contratado") {
+      return NextResponse.json(
+        {
+          error:
+            "Esta proposta já foi aceita pelo candidato. Não é possível reemiti-la para preservar o checklist admissional.",
+        },
+        { status: 409 }
+      );
+    }
 
     const token =
       existingOffer?.token || crypto.randomBytes(16).toString("hex");
@@ -109,10 +119,15 @@ export async function POST(
       );
     }
 
-    if (app.stage !== "proposta" && app.stage !== "contratado") {
+    if (app.stage !== "proposta") {
       await supabase
         .from("applications")
-        .update({ stage: "proposta" })
+        .update({
+          stage: "proposta",
+          rejection_reason: null,
+          candidate_feedback: null,
+          closed_at: null,
+        })
         .eq("id", id);
 
       await supabase.from("application_events").insert({

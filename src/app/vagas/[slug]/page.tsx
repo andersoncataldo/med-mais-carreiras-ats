@@ -55,6 +55,11 @@ const getPublishedJob = cache(async (slug: string): Promise<Job | null> => {
   };
 });
 
+function isJobExpired(closesAt: string | null | undefined): boolean {
+  if (!closesAt) return false;
+  return new Date(closesAt).getTime() < new Date().getTime();
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -117,6 +122,8 @@ export default async function JobDetailPage({
   if (!job) {
     notFound();
   }
+
+  const expired = isJobExpired(job.closes_at);
 
   // JSON-LD estruturado para indexação gratuita no Google for Jobs
   const jobPostingJsonLd = {
@@ -297,11 +304,30 @@ export default async function JobDetailPage({
 
           {/* Coluna Direita: Formulário de Candidatura */}
           <div className="lg:sticky lg:top-24 lg:col-span-5">
-            <ApplyForm
-              jobId={job.id}
-              jobTitle={job.title}
-              questions={job.questions || []}
-            />
+            {expired && job.closes_at ? (
+              <div className="card-enterprise p-6 text-center space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#b45309]">
+                  Prazo encerrado
+                </p>
+                <h2 className="text-base font-semibold text-[#0f172a]">
+                  Inscrições encerradas em {formatDateBR(job.closes_at)}
+                </h2>
+                <p className="text-xs leading-relaxed text-[#64748b]">
+                  Esta oportunidade atingiu a data limite de recebimento de
+                  currículos. Confira outras vagas abertas ou cadastre seu
+                  perfil no nosso Banco de Talentos.
+                </p>
+                <Link href="/#vagas" className="btn-primary inline-flex text-xs">
+                  Ver outras oportunidades
+                </Link>
+              </div>
+            ) : (
+              <ApplyForm
+                jobId={job.id}
+                jobTitle={job.title}
+                questions={job.questions || []}
+              />
+            )}
           </div>
         </div>
       </main>

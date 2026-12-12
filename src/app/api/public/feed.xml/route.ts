@@ -17,11 +17,13 @@ function escapeXml(str: string): string {
  */
 export async function GET() {
   const supabase = await createClient();
+  const nowIso = new Date().toISOString();
   const { data: jobs } = await supabase
     .from("jobs")
     .select("*, department:departments(name)")
     .eq("status", "published")
     .eq("is_talent_pool", false)
+    .or(`closes_at.is.null,closes_at.gt.${nowIso}`)
     .order("published_at", { ascending: false });
 
   const itemsXml = (jobs || [])

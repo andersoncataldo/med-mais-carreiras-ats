@@ -82,7 +82,12 @@ export async function POST(
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
-  const action = body.action === "anonymize" ? "anonymize" : "complete";
+  const action =
+    body.action === "anonymize"
+      ? "anonymize"
+      : body.action === "reject"
+        ? "reject"
+        : "complete";
 
   const admin = createAdminClient();
   const { data: reqRow } = await admin
@@ -96,6 +101,23 @@ export async function POST(
       { error: "Solicitação não encontrada." },
       { status: 404 }
     );
+  }
+
+  if (action === "reject") {
+    await admin
+      .from("lgpd_requests")
+      .update({ status: "rejected", resolved_at: new Date().toISOString() })
+      .eq("id", id);
+
+    await logAudit({
+      staff,
+      action: "lgpd.rejected",
+      entityType: "lgpd_request",
+      entityId: id,
+      details: { email: reqRow.candidate_email, type: reqRow.request_type },
+    });
+
+    return NextResponse.json({ ok: true });
   }
 
   if (action === "anonymize") {
@@ -122,7 +144,7 @@ export async function POST(
         await admin.storage.from("resumes").remove(Array.from(pathsToRemove));
       }
 
-      // 2. Anonimiza TODOS os campos PII e dados sensíveis (Art. 11: is_pcd!)
+      // 2. Anonimiza TODOS os campos PII, sensíveis (Art. 11) e vetores RAG
       const anonToken = candidate.id.slice(0, 8);
       await admin
         .from("candidates")
@@ -139,6 +161,9 @@ export async function POST(
           professional_summary: null,
           resume_path: null,
           resume_filename: null,
+          resume_extracted_text: null,
+          extracted_skills: [],
+          rag_embedding: null,
         })
         .eq("id", candidate.id);
 
@@ -149,13 +174,33 @@ export async function POST(
           resume_filename: null,
           answers: {},
           candidate_feedback: null,
+          ai_analysis: null,
+          ai_affinity_score: null,
         })
         .eq("candidate_id", candidate.id);
 
       if (appIds.length > 0) {
+        // Expira propostas ativas e limpa PII residual em notas, entrevistas e eventos
+        await admin
+          .from("job_offers")
+          .update({ candidate_response_notes: null, status: "expired" })
+          .in("application_id", appIds)
+          .eq("status", "sent");
         await admin
           .from("job_offers")
           .update({ candidate_response_notes: null })
+          .in("application_id", appIds);
+        await admin
+          .from("application_notes")
+          .update({ content: "[Nota removida por solicitação LGPD]" })
+          .in("application_id", appIds);
+        await admin
+          .from("interviews")
+          .update({ notes: null, location_or_link: null })
+          .in("application_id", appIds);
+        await admin
+          .from("application_events")
+          .update({ metadata: null })
           .in("application_id", appIds);
       }
 
@@ -174,7 +219,13 @@ export async function POST(
 
   await admin
     .from("lgpd_requests")
-    .update({ status: "completed", resolved_at: new Date().toISOString() })
+    .update({
+      status: "completed",
+      resolved_at: new Date().toISOString(),
+      ...(action === "anonymize"
+        ? { notes: "[Dados pessoais anonimizados conforme Art. 18 LGPD]" }
+        : {}),
+    })
     .eq("id", id);
 
   await logAudit({

@@ -80,9 +80,15 @@ export async function PATCH(
         updatePayload.hired_at = null;
         updatePayload.closed_at = nowIso;
       } else {
-        // Voltou para etapa ativa: limpa datas terminais para manter Time-to-Hire preciso
+        // Voltou para etapa ativa: limpa datas terminais e eventual motivo/feedback de reprovação anterior
         updatePayload.hired_at = null;
         updatePayload.closed_at = null;
+        if (parsed.data.rejection_reason === undefined) {
+          updatePayload.rejection_reason = null;
+        }
+        if (parsed.data.candidate_feedback === undefined) {
+          updatePayload.candidate_feedback = null;
+        }
       }
     }
     if (parsed.data.rating !== undefined) {
@@ -108,6 +114,18 @@ export async function PATCH(
         { error: "Erro ao atualizar candidatura." },
         { status: 500 }
       );
+    }
+
+    // Revoga proposta em aberto se o candidato foi reprovado ou movido para Banco de Talentos
+    if (
+      parsed.data.stage === "reprovado" ||
+      parsed.data.stage === "banco_talentos"
+    ) {
+      await supabase
+        .from("job_offers")
+        .update({ status: "expired" })
+        .eq("application_id", id)
+        .eq("status", "sent");
     }
 
     if (parsed.data.stage && parsed.data.stage !== current.stage) {

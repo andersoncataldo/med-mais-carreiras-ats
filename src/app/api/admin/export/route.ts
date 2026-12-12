@@ -2,8 +2,13 @@ import { NextResponse } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit";
-import { STAGE_MAP, type ApplicationStage } from "@/lib/types";
-import { csvSafeCell, unwrapOne } from "@/lib/utils";
+import { brand } from "@/lib/brand";
+import {
+  REJECTION_REASONS,
+  STAGE_MAP,
+  type ApplicationStage,
+} from "@/lib/types";
+import { csvSafeCell, formatDateTimeBR, slugify, unwrapOne } from "@/lib/utils";
 
 export async function GET() {
   const staff = await getCurrentStaff();
@@ -21,6 +26,7 @@ export async function GET() {
       rating,
       utm_source,
       screening_score,
+      ai_affinity_score,
       knockout_passed,
       rejection_reason,
       created_at,
@@ -49,12 +55,13 @@ export async function GET() {
     "Vaga",
     "Área",
     "Etapa",
-    "Aderência (%)",
+    "Aderência Triagem (%)",
+    "Afinidade RAG (%)",
     "Requisitos Essenciais",
     "Estrelas",
     "Motivo Encerramento",
     "Canal (UTM)",
-    "Data Inscrição",
+    "Data Inscrição (BRT)",
   ];
 
   const rows = (data || []).map((row) => {
@@ -63,6 +70,10 @@ export async function GET() {
     const cand = unwrapOne(row.candidate);
     const stageLabel =
       STAGE_MAP[row.stage as ApplicationStage]?.label || row.stage;
+    const rejectionLabel = row.rejection_reason
+      ? REJECTION_REASONS.find((r) => r.id === row.rejection_reason)?.label ||
+        row.rejection_reason
+      : "";
 
     return [
       row.protocol,
@@ -76,11 +87,12 @@ export async function GET() {
       dept?.name || "",
       stageLabel,
       row.screening_score ?? "",
+      row.ai_affinity_score ?? "",
       row.knockout_passed ? "Atende" : "Alerta",
       row.rating ?? "",
-      row.rejection_reason || "",
+      rejectionLabel,
       row.utm_source || "portal",
-      new Date(row.created_at).toLocaleString("pt-BR"),
+      formatDateTimeBR(row.created_at),
     ]
       .map(csvSafeCell)
       .join(";");
@@ -100,7 +112,7 @@ export async function GET() {
     status: 200,
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="funil-med-mais-${new Date().toISOString().slice(0, 10)}.csv"`,
+      "Content-Disposition": `attachment; filename="funil-${slugify(brand.companyName)}-${new Date().toISOString().slice(0, 10)}.csv"`,
     },
   });
 }

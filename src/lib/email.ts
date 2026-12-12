@@ -7,6 +7,11 @@ interface SendEmailParams {
   subject: string;
   text: string;
   html?: string;
+  attachments?: Array<{
+    filename: string;
+    content: string;
+    contentType?: string;
+  }>;
 }
 
 export async function sendCorporateEmail(params: SendEmailParams) {
@@ -38,6 +43,7 @@ export async function sendCorporateEmail(params: SendEmailParams) {
         <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0"/>
         <p style="font-size:11px;color:#64748b">${escapeHtml(brand.legalName)} &bull; CNPJ ${escapeHtml(brand.cnpj)}</p>
       </div>`,
+    ...(params.attachments?.length ? { attachments: params.attachments } : {}),
   });
 
   return { messageId: info.messageId };

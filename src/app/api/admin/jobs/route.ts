@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getCurrentStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit";
-import { slugify } from "@/lib/utils";
+import { parseDateEndOfDayISO, slugify } from "@/lib/utils";
 
 const questionSchema = z.object({
   question_text: z.string().trim().min(3).max(400),
@@ -74,10 +74,7 @@ export async function POST(request: Request) {
 
     const baseSlug = slugify(data.title);
     const uniqueSlug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
-    const closesAtIso =
-      data.closes_at && !Number.isNaN(Date.parse(data.closes_at))
-        ? new Date(data.closes_at).toISOString()
-        : null;
+    const closesAtIso = parseDateEndOfDayISO(data.closes_at);
 
     const { data: createdJob, error } = await supabase
       .from("jobs")
@@ -127,7 +124,16 @@ export async function POST(request: Request) {
         expected_answer: q.expected_answer || null,
         sort_order: index + 1,
       }));
-      await supabase.from("job_questions").insert(questionRows);
+      const { error: qErr } = await supabase
+        .from("job_questions")
+        .insert(questionRows);
+      if (qErr) {
+        console.error("Erro inserindo perguntas na criação da vaga:", qErr);
+        return NextResponse.json(
+          { error: "Vaga criada, mas houve erro ao salvar perguntas de triagem." },
+          { status: 500 }
+        );
+      }
     }
 
     await logAudit({

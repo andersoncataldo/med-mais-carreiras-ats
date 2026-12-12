@@ -14,10 +14,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   try {
     const supabase = await createClient();
+    const nowIso = new Date().toISOString();
     const { data: jobs } = await supabase
       .from("jobs")
       .select("slug, updated_at")
-      .eq("status", "published");
+      .eq("status", "published")
+      .or(`closes_at.is.null,closes_at.gt.${nowIso}`);
 
     const jobEntries: MetadataRoute.Sitemap = (jobs || []).map((job) => ({
       url: `${base}/vagas/${job.slug}`,

@@ -50,6 +50,7 @@ export default async function CareersHomePage() {
         `
         )
         .eq("status", "published")
+        .or(`closes_at.is.null,closes_at.gt.${new Date().toISOString()}`)
         .order("published_at", { ascending: false }),
       supabase
         .from("departments")
